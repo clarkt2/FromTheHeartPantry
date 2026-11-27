@@ -1,0 +1,58 @@
+<%- include('partials/header') %>
+<h1>Welcome, <%= user.displayName %></h1>
+<p style="color:#475569;">Select an authorized action below:</p>
+
+<% if (error) { %>
+  <div style="background:#fee2e2; color:#991b1b; padding:14px; border-radius:10px;"><%= error %></div>
+<% } %>
+
+<div class="menu-grid">
+  <% if (user.groups.includes('Client_List') || user.groups.includes('Client_List_Administrator')) { %>
+    <a href="/clients" class="menu-card">
+      <h2>Client List</h2>
+      <p>View client directory<%= user.groups.includes('Client_List_Administrator') ? ', household members, and manage records' : '' %>.</p>
+    </a>
+  <% } %>
+
+  <% if (user.groups.includes('Assistance_Provided')) { %>
+    <a href="/assistance" class="menu-card">
+      <h2>Assistance Provided</h2>
+      <p>Record and review food, utility, and household assistance.</p>
+    </a>
+  <% } %>
+
+  <% if (user.groups.includes('Distributor')) { %>
+    <a href="/distributions" class="menu-card">
+      <h2>Distributions</h2>
+      <p>Check off pantry items distributed to clients.</p>
+    </a>
+  <% } %>
+
+  <% if (user.groups.includes('Items')) { %>
+    <a href="/items" class="menu-card">
+      <h2>Items & Inventory</h2>
+      <p>Manage pantry shelf order, availability, and items.</p>
+    </a>
+  <% } %>
+
+  <% if (user.groups.includes('Reports')) { %>
+    <a href="/reports" class="menu-card">
+      <h2>Distribution Reports</h2>
+      <p>View and download 4-week distribution reports (PDF / Excel).</p>
+    </a>
+  <% } %>
+
+  <% if (user.groups.includes('Database_Administrator')) { %>
+    <a href="/database-status" class="menu-card">
+      <h2>Database Status</h2>
+      <p>Monitor DATA tablespace and export CSV, Excel, or DMP backups.</p>
+    </a>
+  <% } %>
+</div>
+
+<% if (user.groups.length === 0) { %>
+  <div style="background:#fef3c7; padding:20px; border-radius:12px; margin-top:20px;">
+    Your account is authenticated, but you are not assigned to any Pantry authorization groups in Oracle Identity Management.
+  </div>
+<% } %>
+</main></body></html>

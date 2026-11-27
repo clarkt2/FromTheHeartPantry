@@ -1,0 +1,89 @@
+<%- include('partials/header') %>
+<h1>Pantry Items</h1>
+
+<form onsubmit="addItem(event)" style="background:#fff; padding:18px; border-radius:12px; border:1px solid #cbd5e1; margin-bottom:20px;">
+  <div class="form-grid">
+    <div><label>Item Name</label><input type="text" id="newItemName" required></div>
+    <div><label>Sequence</label><input type="number" id="newItemSeq" required></div>
+    <div><label>Shelf (Odd=Left, Even=Right)</label><input type="number" id="newItemShelf" required></div>
+    <div style="display:flex; align-items:flex-end;">
+      <button type="submit" class="btn btn-primary" style="width:100%;">+ Add Item</button>
+    </div>
+  </div>
+</form>
+
+<div class="table-wrap">
+  <table id="itemsTable">
+    <thead>
+      <tr>
+        <th onclick="sortTable('itemsTable', 0, true)">Code</th>
+        <th onclick="sortTable('itemsTable', 1)">Item</th>
+        <th onclick="sortTable('itemsTable', 2, true)">Sequence</th>
+        <th onclick="sortTable('itemsTable', 3, true)">Shelf</th>
+        <th onclick="sortTable('itemsTable', 4)">Available</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="itemsBody"></tbody>
+  </table>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+async function loadItems() {
+  const res = await fetch('/api/items');
+  const items = await res.json();
+  document.getElementById('itemsBody').innerHTML = items.map(i => `
+    <tr id="item-row-${i.ITEM_CODE}">
+      <td>${i.ITEM_CODE}</td>
+      <td><input type="text" value="${i.ITEM}" class="ed-name"></td>
+      <td><input type="number" value="${i.SEQUENCE}" class="ed-seq" style="width:110px;"></td>
+      <td><input type="number" value="${i.SHELF}" class="ed-shelf" style="width:110px;"></td>
+      <td><input type="checkbox" class="tablet-check ed-avail" ${i.AVAILABLE === '1' ? 'checked' : ''}></td>
+      <td style="display:flex; gap:8px;">
+        <button class="btn btn-success" onclick="saveItem(${i.ITEM_CODE})">Save</button>
+        <button class="btn btn-danger" onclick="deleteItem(${i.ITEM_CODE})">Delete</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function addItem(e) {
+  e.preventDefault();
+  await fetch('/api/items', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      item: document.getElementById('newItemName').value,
+      sequence: document.getElementById('newItemSeq').value,
+      shelf: document.getElementById('newItemShelf').value,
+      available: true
+    })
+  });
+  e.target.reset();
+  loadItems();
+}
+
+async function saveItem(code) {
+  const row = document.getElementById(`item-row-${code}`);
+  await fetch(`/api/items/${code}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      item: row.querySelector('.ed-name').value,
+      sequence: row.querySelector('.ed-seq').value,
+      shelf: row.querySelector('.ed-shelf').value,
+      available: row.querySelector('.ed-avail').checked
+    })
+  });
+  alert('Item updated.');
+}
+
+async function deleteItem(code) {
+  if (!confirm(`Delete item #${code}?`)) return;
+  await fetch(`/api/items/${code}`, { method: 'DELETE' });
+  loadItems();
+}
+loadItems();
+</script>
+</main></body></html>

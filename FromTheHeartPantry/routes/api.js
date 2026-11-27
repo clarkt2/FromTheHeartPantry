@@ -1,0 +1,519 @@
+const express = require('express');
+const router = express.Router();
+const ExcelJS = require('exceljs');
+const PDFDocument = require('pdfkit');
+const oracledb = require('oracledb');
+const db = require('../services/db');
+const config = require('../config/environments');
+const { requireAuth, requireGroup } = require('../middleware/auth');
+
+const TABLES = [
+  'ASSISTANCE_TYPES',
+  'RACES',
+  'CLIENTS',
+  'HOUSEHOLD_MEMBERS',
+  'ITEMS',
+  'ASSISTANCE_PROVIDED',
+  'DISTRIBUTIONS'
+];
+
+router.get('/db/export/:format', requireAuth, requireGroup('Database_Administrator'), async (req, res) => {
+  const { format } = req.params;
+  const schema = config.current.dbUser;
+
+  if (format === 'xlsx') {
+    const workbook = new ExcelJS.Workbook();
+    for (const table of TABLES) {
+      const result = await db.execute(`SELECT * FROM ${table}`);
+      const sheet = workbook.addWorksheet(table);
+      if (result.metaData) {
+        sheet.columns = result.metaData.map(col => ({ header: col.name, key: col.name, width: 20 }));
+        sheet.addRows(result.rows);
+      }
+    }
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${schema}_backup.xlsx"`);
+    await workbook.xlsx.write(res);
+    return res.end();
+  }
+
+  if (format === 'csv') {
+    let combinedCsv = '';
+    for (const table of TABLES) {
+      const result = await db.execute(`SELECT * FROM ${table}`);
+      combinedCsv += `=== TABLE: ${table} ===\n`;
+      if (result.metaData && result.rows.length > 0) {
+        const headers = result.metaData.map(m => m.name);
+        combinedCsv += headers.join(',') + '\n';
+        for (const row of result.rows) {
+          combinedCsv += headers.map(h => JSON.stringify(row[h] ?? '')).join(',') + '\n';
+        }
+      }
+      combinedCsv += '\n';
+    }
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="${schema}_all_tables.csv"`);
+    return res.send(combinedCsv);
+  }
+
+  if (format === 'dmp') {
+    const dumpFileName = `${schema}_${Date.now()}.dmp`;
+    const dirName = process.env.OCI_DUMP_DIRECTORY || 'DATA_PUMP_DIR';
+    const conn = await db.getConnection();
+    try {
+      await conn.execute(`
+        DECLARE
+          h1 NUMBER;
+        BEGIN
+          h1 := DBMS_DATAPUMP.OPEN(operation => 'EXPORT', job_mode => 'SCHEMA', job_name => 'EXP_${Date.now()}');
+          DBMS_DATAPUMP.ADD_FILE(handle => h1, filename => :dumpfile, directory => :dir, filetype => DBMS_DATAPUMP.KU$_FILE_TYPE_DUMP_FILE);
+          DBMS_DATAPUMP.METADATA_FILTER(handle => h1, name => 'SCHEMA_EXPR', value => 'IN (''${schema}'')');
+          DBMS_DATAPUMP.START_JOB(handle => h1);
+          DBMS_DATAPUMP.WAIT_FOR_JOB(handle => h1, job_state => :state);
+        END;
+      `, {
+        dumpfile: dumpFileName,
+        dir: dirName,
+        state: { dir: oracledb.BIND_OUT, type: oracledb.STRING, maxSize: 100 }
+      });
+
+      const lobRes = await conn.execute(`
+        DECLARE
+          v_bfile BFILE := BFILENAME(:dir, :dumpfile);
+          v_blob  BLOB;
+        BEGIN
+          DBMS_LOB.CREATETEMPORARY(v_blob, TRUE);
+          DBMS_LOB.FILEOPEN(v_bfile, DBMS_LOB.FILE_READONLY);
+          DBMS_LOB.LOADFROMFILE(v_blob, v_bfile, DBMS_LOB.GETLENGTH(v_bfile));
+          DBMS_LOB.FILECLOSE(v_bfile);
+          :out_blob := v_blob;
+        END;
+      `, {
+        dir: dirName,
+        dumpfile: dumpFileName,
+        out_blob: { dir: oracledb.BIND_OUT, type: oracledb.BUFFER, maxSize: 1024 * 1024 * 50 }
+      });
+
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${dumpFileName}"`);
+      return res.send(lobRes.outBinds.out_blob);
+    } finally {
+      await conn.close();
+    }
+  }
+
+  res.status(400).json({ error: 'Unsupported export format' });
+});
+
+router.get('/clients', requireAuth, requireGroup('Client_List', 'Client_List_Administrator', 'Assistance_Provided', 'Distributor'), async (req, res) => {
+  const isAdmin = req.session.user.groups.includes('Client_List_Administrator');
+  const sql = isAdmin
+    ? `SELECT * FROM clients ORDER BY last_name ASC, first_name ASC`
+    : `SELECT client_number, first_name, last_name FROM clients ORDER BY last_name ASC, first_name ASC`;
+
+  const result = await db.execute(sql);
+  res.json(result.rows);
+});
+
+router.get('/clients/:id', requireAuth, requireGroup('Client_List', 'Client_List_Administrator'), async (req, res) => {
+  const isAdmin = req.session.user.groups.includes('Client_List_Administrator');
+  const clientNumber = Number(req.params.id);
+
+  if (!isAdmin) {
+    const basic = await db.execute(
+      `SELECT client_number, first_name, last_name FROM clients WHERE client_number = :id`,
+      { id: clientNumber }
+    );
+    return res.json({
+      client: basic.rows[0],
+      household: [],
+      sensitiveRedacted: true
+    });
+  }
+
+  const clientRes = await db.execute(`SELECT * FROM clients WHERE client_number = :id`, { id: clientNumber });
+  const hhRes = await db.execute(
+    `SELECT h.*, r.race FROM household_members h LEFT JOIN races r ON h.race_code = r.race_code WHERE h.client_number = :id ORDER BY h.sequence`,
+    { id: clientNumber }
+  );
+
+  res.json({
+    client: clientRes.rows[0],
+    household: hhRes.rows,
+    sensitiveRedacted: false
+  });
+});
+
+router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), async (req, res) => {
+  const { client, household = [] } = req.body;
+  const conn = await db.getConnection();
+  try {
+    let clientNum = client.CLIENT_NUMBER;
+    if (!clientNum) {
+      const maxRes = await conn.execute(`SELECT NVL(MAX(client_number), 1000) + 1 AS next_id FROM clients`);
+      clientNum = maxRes.rows[0].NEXT_ID;
+    }
+
+    await conn.execute(`
+      INSERT INTO clients (
+        client_number, first_name, middle_name, last_name, address_line1, address_line2,
+        city, state, zip_code, county, household_income, phone_number, email_address, photo_release_date
+      ) VALUES (
+        :client_number, :first_name, :middle_name, :last_name, :address_line1, :address_line2,
+        :city, :state, :zip_code, :county, :household_income, :phone_number, :email_address,
+        TO_DATE(:photo_release_date, 'YYYY-MM-DD')
+      )
+    `, {
+      client_number: clientNum,
+      first_name: client.FIRST_NAME || null,
+      middle_name: client.MIDDLE_NAME || null,
+      last_name: client.LAST_NAME || null,
+      address_line1: client.ADDRESS_LINE1 || null,
+      address_line2: client.ADDRESS_LINE2 || null,
+      city: client.CITY || null,
+      state: client.STATE || null,
+      zip_code: client.ZIP_CODE || null,
+      county: client.COUNTY || null,
+      household_income: client.HOUSEHOLD_INCOME ? Number(client.HOUSEHOLD_INCOME) : null,
+      phone_number: client.PHONE_NUMBER ? Number(String(client.PHONE_NUMBER).replace(/\D/g, '')) : null,
+      email_address: client.EMAIL_ADDRESS || null,
+      photo_release_date: client.PHOTO_RELEASE_DATE || null
+    });
+
+    for (let i = 0; i < household.length; i++) {
+      const m = household[i];
+      await conn.execute(`
+        INSERT INTO household_members (
+          client_number, sequence, first_name, middle_name, last_name, age, sex, race_code, veteran, active_military
+        ) VALUES (
+          :client_number, :sequence, :first_name, :middle_name, :last_name, :age, :sex, :race_code, :veteran, :active_military
+        )
+      `, {
+        client_number: clientNum,
+        sequence: i + 1,
+        first_name: m.FIRST_NAME || null,
+        middle_name: m.MIDDLE_NAME || null,
+        last_name: m.LAST_NAME || null,
+        age: m.AGE ? Number(m.AGE) : null,
+        sex: m.SEX || null,
+        race_code: Number(m.RACE_CODE || 10),
+        veteran: m.VETERAN || 'N',
+        active_military: m.ACTIVE_MILITARY || 'N'
+      });
+    }
+
+    await conn.commit();
+    res.json({ success: true, client_number: clientNum });
+  } catch (err) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    await conn.close();
+  }
+});
+
+router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'), async (req, res) => {
+  const clientNum = Number(req.params.id);
+  const { client, household = [] } = req.body;
+  const conn = await db.getConnection();
+  try {
+    await conn.execute(`
+      UPDATE clients SET
+        first_name = :first_name,
+        middle_name = :middle_name,
+        last_name = :last_name,
+        address_line1 = :address_line1,
+        address_line2 = :address_line2,
+        city = :city,
+        state = :state,
+        zip_code = :zip_code,
+        county = :county,
+        household_income = :household_income,
+        phone_number = :phone_number,
+        email_address = :email_address,
+        photo_release_date = TO_DATE(:photo_release_date, 'YYYY-MM-DD')
+      WHERE client_number = :client_number
+    `, {
+      client_number: clientNum,
+      first_name: client.FIRST_NAME || null,
+      middle_name: client.MIDDLE_NAME || null,
+      last_name: client.LAST_NAME || null,
+      address_line1: client.ADDRESS_LINE1 || null,
+      address_line2: client.ADDRESS_LINE2 || null,
+      city: client.CITY || null,
+      state: client.STATE || null,
+      zip_code: client.ZIP_CODE || null,
+      county: client.COUNTY || null,
+      household_income: client.HOUSEHOLD_INCOME ? Number(client.HOUSEHOLD_INCOME) : null,
+      phone_number: client.PHONE_NUMBER ? Number(String(client.PHONE_NUMBER).replace(/\D/g, '')) : null,
+      email_address: client.EMAIL_ADDRESS || null,
+      photo_release_date: client.PHOTO_RELEASE_DATE || null
+    });
+
+    await conn.execute(`DELETE FROM household_members WHERE client_number = :id`, { id: clientNum });
+
+    for (let i = 0; i < household.length; i++) {
+      const m = household[i];
+      await conn.execute(`
+        INSERT INTO household_members (
+          client_number, sequence, first_name, middle_name, last_name, age, sex, race_code, veteran, active_military
+        ) VALUES (
+          :client_number, :sequence, :first_name, :middle_name, :last_name, :age, :sex, :race_code, :veteran, :active_military
+        )
+      `, {
+        client_number: clientNum,
+        sequence: i + 1,
+        first_name: m.FIRST_NAME || null,
+        middle_name: m.MIDDLE_NAME || null,
+        last_name: m.LAST_NAME || null,
+        age: m.AGE ? Number(m.AGE) : null,
+        sex: m.SEX || null,
+        race_code: Number(m.RACE_CODE || 10),
+        veteran: m.VETERAN || 'N',
+        active_military: m.ACTIVE_MILITARY || 'N'
+      });
+    }
+
+    await conn.commit();
+    res.json({ success: true });
+  } catch (err) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    await conn.close();
+  }
+});
+
+router.delete('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'), async (req, res) => {
+  await db.execute(`DELETE FROM clients WHERE client_number = :id`, { id: Number(req.params.id) });
+  res.json({ success: true });
+});
+
+router.get('/assistance/:clientId', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
+  const result = await db.execute(`
+    SELECT
+      ap.client_number,
+      TO_CHAR(ap.assistance_date, 'YYYY-MM-DD') AS assistance_date,
+      ap.assistance_code,
+      at.assistance,
+      ap.additional_assistance
+    FROM assistance_provided ap
+    JOIN assistance_types at ON ap.assistance_code = at.assistance_code
+    WHERE ap.client_number = :id
+    ORDER BY ap.assistance_date DESC
+  `, { id: Number(req.params.clientId) });
+  res.json(result.rows);
+});
+
+router.post('/assistance', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
+  const { client_number, assistance_date, assistance_code, additional_assistance } = req.body;
+  await db.execute(`
+    INSERT INTO assistance_provided (client_number, assistance_date, assistance_code, additional_assistance)
+    VALUES (:client_number, TO_DATE(:assistance_date, 'YYYY-MM-DD'), :assistance_code, :additional_assistance)
+  `, {
+    client_number: Number(client_number),
+    assistance_date,
+    assistance_code: Number(assistance_code),
+    additional_assistance: additional_assistance || null
+  });
+  res.json({ success: true });
+});
+
+router.put('/assistance', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
+  const { client_number, original_date, assistance_date, assistance_code, additional_assistance } = req.body;
+  await db.execute(`
+    UPDATE assistance_provided
+    SET assistance_date = TO_DATE(:assistance_date, 'YYYY-MM-DD'),
+        assistance_code = :assistance_code,
+        additional_assistance = :additional_assistance
+    WHERE client_number = :client_number
+      AND TRUNC(assistance_date) = TO_DATE(:original_date, 'YYYY-MM-DD')
+  `, {
+    client_number: Number(client_number),
+    original_date,
+    assistance_date,
+    assistance_code: Number(assistance_code),
+    additional_assistance: additional_assistance || null
+  });
+  res.json({ success: true });
+});
+
+router.delete('/assistance', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
+  const { client_number, assistance_date } = req.body;
+  await db.execute(`
+    DELETE FROM assistance_provided
+    WHERE client_number = :client_number
+      AND TRUNC(assistance_date) = TO_DATE(:assistance_date, 'YYYY-MM-DD')
+  `, {
+    client_number: Number(client_number),
+    assistance_date
+  });
+  res.json({ success: true });
+});
+
+router.get('/distributions/:clientId', requireAuth, requireGroup('Distributor'), async (req, res) => {
+  const dateStr = req.query.date || new Date().toISOString().split('T')[0];
+  const result = await db.execute(`
+    SELECT
+      i.item_code,
+      i.item,
+      i.sequence,
+      i.shelf,
+      CASE WHEN cd.item_code IS NOT NULL THEN 1 ELSE 0 END AS checked
+    FROM items i
+    LEFT JOIN client_distributions cd
+      ON i.item_code = cd.item_code
+      AND cd.client_number = :client_id
+      AND TRUNC(cd.distribution_date) = TO_DATE(:dist_date, 'YYYY-MM-DD')
+    WHERE i.available = '1'
+    ORDER BY i.sequence ASC, i.item ASC
+  `, {
+    client_id: Number(req.params.clientId),
+    dist_date: dateStr
+  });
+  res.json(result.rows);
+});
+
+router.post('/distributions/toggle', requireAuth, requireGroup('Distributor'), async (req, res) => {
+  const { client_number, item_code, distribution_date, checked } = req.body;
+  if (checked) {
+    await db.execute(`
+      MERGE INTO distributions d
+      USING DUAL
+      ON (d.client_number = :client_number AND d.item_code = :item_code AND TRUNC(d.distribution_date) = TO_DATE(:distribution_date, 'YYYY-MM-DD'))
+      WHEN NOT MATCHED THEN
+        INSERT (client_number, item_code, distribution_date)
+        VALUES (:client_number, :item_code, TO_DATE(:distribution_date, 'YYYY-MM-DD'))
+    `, {
+      client_number: Number(client_number),
+      item_code: Number(item_code),
+      distribution_date
+    });
+  } else {
+    await db.execute(`
+      DELETE FROM distributions
+      WHERE client_number = :client_number
+        AND item_code = :item_code
+        AND TRUNC(distribution_date) = TO_DATE(:distribution_date, 'YYYY-MM-DD')
+    `, {
+      client_number: Number(client_number),
+      item_code: Number(item_code),
+      distribution_date
+    });
+  }
+  res.json({ success: true });
+});
+
+router.get('/items', requireAuth, requireGroup('Items'), async (req, res) => {
+  const result = await db.execute(`SELECT item_code, item, sequence, shelf, available FROM items ORDER BY sequence ASC, item_code ASC`);
+  res.json(result.rows);
+});
+
+router.post('/items', requireAuth, requireGroup('Items'), async (req, res) => {
+  const { item_code, item, sequence, shelf, available } = req.body;
+  let code = item_code;
+  if (!code) {
+    const maxRes = await db.execute(`SELECT NVL(MAX(item_code), 0) + 10 AS next_code FROM items`);
+    code = maxRes.rows[0].NEXT_CODE;
+  }
+  await db.execute(`
+    INSERT INTO items (item_code, item, sequence, shelf, available)
+    VALUES (:item_code, :item, :sequence, :shelf, :available)
+  `, {
+    item_code: Number(code),
+    item,
+    sequence: Number(sequence || 0),
+    shelf: Number(shelf || 0),
+    available: available ? '1' : '0'
+  });
+  res.json({ success: true });
+});
+
+router.put('/items/:code', requireAuth, requireGroup('Items'), async (req, res) => {
+  const { item, sequence, shelf, available } = req.body;
+  await db.execute(`
+    UPDATE items
+    SET item = :item,
+        sequence = :sequence,
+        shelf = :shelf,
+        available = :available
+    WHERE item_code = :code
+  `, {
+    code: Number(req.params.code),
+    item,
+    sequence: Number(sequence),
+    shelf: Number(shelf),
+    available: available ? '1' : '0'
+  });
+  res.json({ success: true });
+});
+
+router.delete('/items/:code', requireAuth, requireGroup('Items'), async (req, res) => {
+  await db.execute(`DELETE FROM items WHERE item_code = :code`, { code: Number(req.params.code) });
+  res.json({ success: true });
+});
+
+router.get('/reports/export/:format', requireAuth, requireGroup('Reports'), async (req, res) => {
+  const { format } = req.params;
+  const result = await db.execute(`
+    SELECT
+      TO_CHAR(d.distribution_date, 'YYYY-MM-DD') AS dist_date,
+      d.client_number,
+      c.first_name || ' ' || c.last_name AS client_name,
+      d.item_code,
+      i.item,
+      i.shelf
+    FROM distributions d
+    JOIN clients c ON d.client_number = c.client_number
+    JOIN items i ON d.item_code = i.item_code
+    WHERE d.distribution_date >= TRUNC(SYSDATE) - 28
+    ORDER BY d.distribution_date DESC, c.last_name ASC, i.sequence ASC
+  `);
+
+  if (format === 'xlsx') {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('4-Week Distributions');
+    sheet.columns = [
+      { header: 'Distribution Date', key: 'DIST_DATE', width: 18 },
+      { header: 'Client #', key: 'CLIENT_NUMBER', width: 12 },
+      { header: 'Client Name', key: 'CLIENT_NAME', width: 28 },
+      { header: 'Item Code', key: 'ITEM_CODE', width: 12 },
+      { header: 'Item', key: 'ITEM', width: 30 },
+      { header: 'Shelf', key: 'SHELF', width: 10 }
+    ];
+    sheet.addRows(result.rows);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="distributions_last_4_weeks.xlsx"');
+    await workbook.xlsx.write(res);
+    return res.end();
+  }
+
+  if (format === 'pdf') {
+    const doc = new PDFDocument({ margin: 40 });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="distributions_last_4_weeks.pdf"');
+    doc.pipe(res);
+
+    doc.fontSize(18).text('From The Heart Pantry - 4-Week Distribution Report', { align: 'center' });
+    doc.fontSize(10).text(`Generated: ${new Date().toLocaleString()}`, { align: 'center' });
+    doc.moveDown(1.5);
+
+    doc.fontSize(10).font('Helvetica-Bold');
+    doc.text('Date             Client #   Client Name                    Item                          Shelf');
+    doc.moveTo(40, doc.y).lineTo(550, doc.y).stroke();
+    doc.moveDown(0.5);
+
+    doc.font('Helvetica').fontSize(9);
+    for (const r of result.rows) {
+      const line = `${String(r.DIST_DATE).padEnd(16)} ${String(r.CLIENT_NUMBER).padEnd(10)} ${String(r.CLIENT_NAME).slice(0, 28).padEnd(30)} ${String(r.ITEM).slice(0, 28).padEnd(30)} ${r.SHELF}`;
+      doc.text(line);
+    }
+
+    doc.end();
+    return;
+  }
+
+  res.status(400).json({ error: 'Invalid report format' });
+});
+
+module.exports = router;

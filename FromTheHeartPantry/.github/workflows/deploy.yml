@@ -1,0 +1,58 @@
+name: Multi-Environment OCI Deployment
+
+on:
+  push:
+    branches:
+      - main
+  release:
+    types: [published]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Determine Target Environment
+        id: target
+        run: |
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
+            echo "env=development" >> $GITHUB_OUTPUT
+            echo "pm2_app=pantry-dev" >> $GITHUB_OUTPUT
+            echo "deploy_dir=/opt/pantry/dev" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.event_name }}" == "release" ]]; then
+            TAG="${{ github.event.release.tag_name }}"
+            if [[ "$TAG" == *"beta"* ]]; then
+              echo "env=test" >> $GITHUB_OUTPUT
+              echo "pm2_app=pantry-test" >> $GITHUB_OUTPUT
+              echo "deploy_dir=/opt/pantry/test" >> $GITHUB_OUTPUT
+            else
+              echo "env=production" >> $GITHUB_OUTPUT
+              echo "pm2_app=pantry-prod" >> $GITHUB_OUTPUT
+              echo "deploy_dir=/opt/pantry/prod" >> $GITHUB_OUTPUT
+            fi
+          fi
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Deploy to Host via SSH
+        if: steps.target.outputs.env != ''
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script: |
+            mkdir -p ${{ steps.target.outputs.deploy_dir }}
+            cd ${{ steps.target.outputs.deploy_dir }}
+            if [ ! -d ".git" ]; then
+              git clone https://github.com/clarkt2/FromTheHeartPantry.git .
+            fi
+            git fetch --all --tags
+            if [ "${{ github.event_name }}" == "release" ]; then
+              git checkout tags/${{ github.event.release.tag_name }}
+            else
+              git checkout main && git pull origin main
+            fi
+            npm ci --omit=dev
+            pm2 restart ${{ steps.target.outputs.pm2_app }} || NODE_ENV=${{ steps.target.outputs.env }} pm2 start server.js --name ${{ steps.target.outputs.pm2_app }}
+            pm2 save

@@ -1,0 +1,234 @@
+<%- include('partials/header') %>
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <h1>Clients</h1>
+  <% if (isAdmin) { %>
+    <button class="btn btn-primary" onclick="openClientModal()">+ Add New Client</button>
+  <% } %>
+</div>
+
+<input type="text" id="clientSearch" placeholder="Filter by name or client number..." onkeyup="filterClients()" style="margin-top:12px;">
+
+<div class="table-wrap">
+  <table id="clientsTable">
+    <thead>
+      <tr>
+        <th onclick="sortTable('clientsTable', 0, true)">Client #</th>
+        <th onclick="sortTable('clientsTable', 1)">Last Name</th>
+        <th onclick="sortTable('clientsTable', 2)">First Name</th>
+        <% if (isAdmin) { %>
+          <th onclick="sortTable('clientsTable', 3)">City</th>
+          <th onclick="sortTable('clientsTable', 4)">Phone</th>
+        <% } %>
+      </tr>
+    </thead>
+    <tbody id="clientsBody"></tbody>
+  </table>
+</div>
+
+<div id="clientModal" class="modal-backdrop">
+  <div class="modal-card">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2 id="modalTitle" style="margin:0;">Client Details</h2>
+      <button class="btn btn-outline" onclick="closeModal()">Close</button>
+    </div>
+    <hr>
+    <div id="sensitiveNotice" style="display:none; background:#fef3c7; padding:14px; border-radius:10px; margin-bottom:14px;">
+      Sensitive client details and household member records are restricted to <strong>Client_List_Administrator</strong> members.
+    </div>
+
+    <form id="clientForm" onsubmit="saveClient(event)">
+      <input type="hidden" id="c_number">
+      <div class="form-grid">
+        <div><label>First Name</label><input type="text" id="c_first" required></div>
+        <div><label>Middle Name</label><input type="text" id="c_middle" class="sensitive-field"></div>
+        <div><label>Last Name</label><input type="text" id="c_last" required></div>
+        <div><label>Address Line 1</label><input type="text" id="c_addr1" class="sensitive-field"></div>
+        <div><label>Address Line 2</label><input type="text" id="c_addr2" class="sensitive-field"></div>
+        <div><label>City</label><input type="text" id="c_city" class="sensitive-field"></div>
+        <div><label>State</label><input type="text" id="c_state" class="sensitive-field"></div>
+        <div><label>Zip Code</label><input type="text" id="c_zip" class="sensitive-field"></div>
+        <div><label>County</label><input type="text" id="c_county" class="sensitive-field"></div>
+        <div><label>Household Income</label><input type="number" step="0.01" id="c_income" class="sensitive-field"></div>
+        <div><label>Phone Number</label><input type="number" id="c_phone" class="sensitive-field"></div>
+        <div><label>Email</label><input type="email" id="c_email" class="sensitive-field"></div>
+        <div><label>Photo Release Date</label><input type="date" id="c_photo" class="sensitive-field"></div>
+      </div>
+
+      <div id="householdSection" style="margin-top:24px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h3>Household Members</h3>
+          <button type="button" class="btn btn-outline" onclick="addHouseholdRow()">+ Add Member</button>
+        </div>
+        <div id="householdList"></div>
+      </div>
+
+      <% if (isAdmin) { %>
+        <div style="display:flex; justify-content:space-between; margin-top:24px;">
+          <button type="button" id="deleteClientBtn" class="btn btn-danger" onclick="deleteClient()">Delete Client</button>
+          <button type="submit" class="btn btn-success">Save Client Record</button>
+        </div>
+      <% } %>
+    </form>
+  </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+const IS_ADMIN = <%= isAdmin %>;
+const RACES = <%- JSON.stringify(races) %>;
+let allClients = [];
+
+async function loadClients() {
+  const res = await fetch('/api/clients');
+  allClients = await res.json();
+  renderClients(allClients);
+}
+
+function renderClients(list) {
+  const tbody = document.getElementById('clientsBody');
+  tbody.innerHTML = list.map(c => `
+    <tr class="tappable-row" onclick="viewClient(${c.CLIENT_NUMBER})">
+      <td>${c.CLIENT_NUMBER}</td>
+      <td>${c.LAST_NAME || ''}</td>
+      <td>${c.FIRST_NAME || ''}</td>
+      ${IS_ADMIN ? `<td>${c.CITY || ''}</td><td>${c.PHONE_NUMBER || ''}</td>` : ''}
+    </tr>
+  `).join('');
+}
+
+function filterClients() {
+  const q = document.getElementById('clientSearch').value.toLowerCase();
+  renderClients(allClients.filter(c =>
+    String(c.CLIENT_NUMBER).includes(q) ||
+    (c.FIRST_NAME || '').toLowerCase().includes(q) ||
+    (c.LAST_NAME || '').toLowerCase().includes(q)
+  ));
+}
+
+function openClientModal() {
+  document.getElementById('clientForm').reset();
+  document.getElementById('c_number').value = '';
+  document.getElementById('householdList').innerHTML = '';
+  document.getElementById('deleteClientBtn').style.display = 'none';
+  document.getElementById('modalTitle').innerText = 'Add New Client';
+  document.getElementById('clientModal').classList.add('open');
+}
+
+async function viewClient(id) {
+  const res = await fetch(`/api/clients/${id}`);
+  const data = await res.json();
+  const c = data.client;
+
+  document.getElementById('modalTitle').innerText = `Client #${c.CLIENT_NUMBER}`;
+  document.getElementById('c_number').value = c.CLIENT_NUMBER;
+  document.getElementById('c_first').value = c.FIRST_NAME || '';
+  document.getElementById('c_last').value = c.LAST_NAME || '';
+
+  if (data.sensitiveRedacted) {
+    document.getElementById('sensitiveNotice').style.display = 'block';
+    document.querySelectorAll('.sensitive-field').forEach(el => { el.value = 'REDACTED'; el.disabled = true; });
+    document.getElementById('c_first').disabled = true;
+    document.getElementById('c_last').disabled = true;
+    document.getElementById('householdSection').style.display = 'none';
+  } else {
+    document.getElementById('sensitiveNotice').style.display = 'none';
+    document.getElementById('c_middle').value = c.MIDDLE_NAME || '';
+    document.getElementById('c_addr1').value = c.ADDRESS_LINE1 || '';
+    document.getElementById('c_addr2').value = c.ADDRESS_LINE2 || '';
+    document.getElementById('c_city').value = c.CITY || '';
+    document.getElementById('c_state').value = c.STATE || '';
+    document.getElementById('c_zip').value = c.ZIP_CODE || '';
+    document.getElementById('c_county').value = c.COUNTY || '';
+    document.getElementById('c_income').value = c.HOUSEHOLD_INCOME || '';
+    document.getElementById('c_phone').value = c.PHONE_NUMBER || '';
+    document.getElementById('c_email').value = c.EMAIL_ADDRESS || '';
+    document.getElementById('c_photo').value = c.PHOTO_RELEASE_DATE ? c.PHOTO_RELEASE_DATE.split('T')[0] : '';
+    document.getElementById('deleteClientBtn').style.display = 'inline-flex';
+    document.getElementById('householdList').innerHTML = '';
+    (data.household || []).forEach(m => addHouseholdRow(m));
+  }
+  document.getElementById('clientModal').classList.add('open');
+}
+
+function addHouseholdRow(m = {}) {
+  const raceOptions = RACES.map(r =>
+    `<option value="${r.RACE_CODE}" ${m.RACE_CODE == r.RACE_CODE ? 'selected' : ''}>${r.RACE}</option>`
+  ).join('');
+  const div = document.createElement('div');
+  div.className = 'hh-row';
+  div.style.cssText = 'border:1px solid #cbd5e1; padding:12px; border-radius:10px; margin-top:10px; background:#f8fafc;';
+  div.innerHTML = `
+    <div class="form-grid">
+      <input type="text" placeholder="First Name" class="hh-first" value="${m.FIRST_NAME || ''}">
+      <input type="text" placeholder="Middle" class="hh-middle" value="${m.MIDDLE_NAME || ''}">
+      <input type="text" placeholder="Last Name" class="hh-last" value="${m.LAST_NAME || ''}">
+      <input type="number" placeholder="Age" class="hh-age" value="${m.AGE || ''}">
+      <select class="hh-sex">
+        <option value="M" ${m.SEX === 'M' ? 'selected' : ''}>Male (M)</option>
+        <option value="F" ${m.SEX === 'F' ? 'selected' : ''}>Female (F)</option>
+      </select>
+      <select class="hh-race">${raceOptions}</select>
+      <select class="hh-vet">
+        <option value="N" ${m.VETERAN !== 'Y' ? 'selected' : ''}>Veteran: No</option>
+        <option value="Y" ${m.VETERAN === 'Y' ? 'selected' : ''}>Veteran: Yes</option>
+      </select>
+      <select class="hh-mil">
+        <option value="N" ${m.ACTIVE_MILITARY !== 'Y' ? 'selected' : ''}>Active Military: No</option>
+        <option value="Y" ${m.ACTIVE_MILITARY === 'Y' ? 'selected' : ''}>Active Military: Yes</option>
+      </select>
+      <button type="button" class="btn btn-danger" onclick="this.closest('.hh-row').remove()">Remove</button>
+    </div>
+  `;
+  document.getElementById('householdList').appendChild(div);
+}
+
+async function saveClient(e) {
+  e.preventDefault();
+  const id = document.getElementById('c_number').value;
+  const client = {
+    FIRST_NAME: document.getElementById('c_first').value,
+    MIDDLE_NAME: document.getElementById('c_middle').value,
+    LAST_NAME: document.getElementById('c_last').value,
+    ADDRESS_LINE1: document.getElementById('c_addr1').value,
+    ADDRESS_LINE2: document.getElementById('c_addr2').value,
+    CITY: document.getElementById('c_city').value,
+    STATE: document.getElementById('c_state').value,
+    ZIP_CODE: document.getElementById('c_zip').value,
+    COUNTY: document.getElementById('c_county').value,
+    HOUSEHOLD_INCOME: document.getElementById('c_income').value,
+    PHONE_NUMBER: document.getElementById('c_phone').value,
+    EMAIL_ADDRESS: document.getElementById('c_email').value,
+    PHOTO_RELEASE_DATE: document.getElementById('c_photo').value
+  };
+  const household = Array.from(document.querySelectorAll('.hh-row')).map(row => ({
+    FIRST_NAME: row.querySelector('.hh-first').value,
+    MIDDLE_NAME: row.querySelector('.hh-middle').value,
+    LAST_NAME: row.querySelector('.hh-last').value,
+    AGE: row.querySelector('.hh-age').value,
+    SEX: row.querySelector('.hh-sex').value,
+    RACE_CODE: row.querySelector('.hh-race').value,
+    VETERAN: row.querySelector('.hh-vet').value,
+    ACTIVE_MILITARY: row.querySelector('.hh-mil').value
+  }));
+
+  await fetch(id ? `/api/clients/${id}` : '/api/clients', {
+    method: id ? 'PUT' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client, household })
+  });
+  closeModal();
+  loadClients();
+}
+
+async function deleteClient() {
+  const id = document.getElementById('c_number').value;
+  if (!confirm(`Delete client #${id} and all household members?`)) return;
+  await fetch(`/api/clients/${id}`, { method: 'DELETE' });
+  closeModal();
+  loadClients();
+}
+
+function closeModal() { document.getElementById('clientModal').classList.remove('open'); }
+loadClients();
+</script>
+</main></body></html>

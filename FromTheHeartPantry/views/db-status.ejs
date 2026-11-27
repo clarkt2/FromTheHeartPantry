@@ -1,0 +1,22 @@
+<%- include('partials/header') %>
+<h1>Database Status (<%= env.dbUser %>)</h1>
+
+<div style="background:#fff; padding:24px; border-radius:14px; border:1px solid #cbd5e1; margin-bottom:24px;">
+  <h2 style="margin-top:0;">Tablespace: <%= tablespace.TABLESPACE_NAME %></h2>
+  <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:16px; margin-bottom:16px;">
+    <div><strong>Used Space:</strong><br><%= tablespace.USED_MB %> MB (<%= tablespace.USED_PERCENT %>%)</div>
+    <div><strong>Remaining Free:</strong><br><%= tablespace.FREE_MB %> MB</div>
+    <div><strong>Allocated Total:</strong><br><%= tablespace.TOTAL_MB %> MB</div>
+  </div>
+  <div style="background:#e2e8f0; height:24px; border-radius:12px; overflow:hidden;">
+    <div style="background:#0284c7; height:100%; width:<%= Math.min(tablespace.USED_PERCENT, 100) %>%"></div>
+  </div>
+</div>
+
+<h2>Full Database Exports</h2>
+<div style="display:flex; flex-wrap:wrap; gap:16px;">
+  <a href="/api/db/export/csv" class="btn btn-primary">Download All Tables (CSV)</a>
+  <a href="/api/db/export/xlsx" class="btn btn-success">Download All Tables (Excel)</a>
+  <a href="/api/db/export/dmp" class="btn btn-outline">Download Oracle Dump (.DMP)</a>
+</div>
+</main></body></html>

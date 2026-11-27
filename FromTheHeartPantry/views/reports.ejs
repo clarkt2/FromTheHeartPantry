@@ -1,0 +1,37 @@
+<%- include('partials/header') %>
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <h1>4-Week Distribution Report</h1>
+  <div style="display:flex; gap:12px;">
+    <a href="/api/reports/export/pdf" class="btn btn-danger">Download PDF</a>
+    <a href="/api/reports/export/xlsx" class="btn btn-success">Download Excel</a>
+  </div>
+</div>
+
+<div class="table-wrap">
+  <table id="reportTable">
+    <thead>
+      <tr>
+        <th onclick="sortTable('reportTable', 0)">Date</th>
+        <th onclick="sortTable('reportTable', 1, true)">Client #</th>
+        <th onclick="sortTable('reportTable', 2)">Client Name</th>
+        <th onclick="sortTable('reportTable', 3, true)">Item Code</th>
+        <th onclick="sortTable('reportTable', 4)">Item</th>
+        <th onclick="sortTable('reportTable', 5, true)">Shelf</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% rows.forEach(r => { %>
+        <tr>
+          <td><%= new Date(r.DISTRIBUTION_DATE).toISOString().split('T')[0] %></td>
+          <td><%= r.CLIENT_NUMBER %></td>
+          <td><%= r.CLIENT_NAME %></td>
+          <td><%= r.ITEM_CODE %></td>
+          <td><%= r.ITEM %></td>
+          <td><%= r.SHELF %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<script src="/js/app.js"></script>
+</main></body></html>

@@ -1,0 +1,159 @@
+<%- include('partials/header') %>
+<h1>Assistance Provided</h1>
+
+<div id="clientSelectSection">
+  <input type="text" id="searchBox" placeholder="Search client by name or number..." onkeyup="filterClients()">
+  <div class="table-wrap">
+    <table id="selectClientTable">
+      <thead>
+        <tr>
+          <th onclick="sortTable('selectClientTable', 0, true)">Client #</th>
+          <th onclick="sortTable('selectClientTable', 1)">Last Name</th>
+          <th onclick="sortTable('selectClientTable', 2)">First Name</th>
+        </tr>
+      </thead>
+      <tbody id="clientRows"></tbody>
+    </table>
+  </div>
+</div>
+
+<div id="assistanceSection" style="display:none; margin-top:24px;">
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <h2 id="selectedClientTitle"></h2>
+    <button class="btn btn-outline" onclick="backToClients()">Change Client</button>
+  </div>
+
+  <form onsubmit="saveAssistance(event)" style="background:#fff; padding:18px; border-radius:12px; border:1px solid #cbd5e1; margin-top:12px;">
+    <input type="hidden" id="editOriginalDate">
+    <div class="form-grid">
+      <div>
+        <label>Date</label>
+        <input type="date" id="assistDate" value="<%= new Date().toISOString().split('T')[0] %>" required>
+      </div>
+      <div>
+        <label>Assistance Type</label>
+        <select id="assistCode" required>
+          <% assistanceTypes.forEach(t => { %>
+            <option value="<%= t.ASSISTANCE_CODE %>"><%= t.ASSISTANCE %></option>
+          <% }) %>
+        </select>
+      </div>
+      <div>
+        <label>Additional Details</label>
+        <input type="text" id="assistNotes" placeholder="Optional notes...">
+      </div>
+      <div style="display:flex; align-items:flex-end;">
+        <button type="submit" class="btn btn-success" style="width:100%;" id="assistSubmitBtn">Add Assistance</button>
+      </div>
+    </div>
+  </form>
+
+  <div class="table-wrap">
+    <table id="assistTable">
+      <thead>
+        <tr>
+          <th onclick="sortTable('assistTable', 0)">Date</th>
+          <th onclick="sortTable('assistTable', 1)">Type</th>
+          <th onclick="sortTable('assistTable', 2)">Additional Assistance</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="assistBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+let clients = [];
+let activeClient = null;
+
+async function init() {
+  const res = await fetch('/api/clients');
+  clients = await res.json();
+  renderClients(clients);
+}
+
+function renderClients(list) {
+  document.getElementById('clientRows').innerHTML = list.map(c => `
+    <tr class="tappable-row" onclick="selectClient(${c.CLIENT_NUMBER}, '${c.FIRST_NAME} ${c.LAST_NAME}')">
+      <td>${c.CLIENT_NUMBER}</td><td>${c.LAST_NAME}</td><td>${c.FIRST_NAME}</td>
+    </tr>
+  `).join('');
+}
+
+function filterClients() {
+  const q = document.getElementById('searchBox').value.toLowerCase();
+  renderClients(clients.filter(c => String(c.CLIENT_NUMBER).includes(q) || (c.FIRST_NAME+' '+c.LAST_NAME).toLowerCase().includes(q)));
+}
+
+async function selectClient(id, name) {
+  activeClient = id;
+  document.getElementById('selectedClientTitle').innerText = `Assistance for #${id} - ${name}`;
+  document.getElementById('clientSelectSection').style.display = 'none';
+  document.getElementById('assistanceSection').style.display = 'block';
+  loadAssistance();
+}
+
+function backToClients() {
+  document.getElementById('clientSelectSection').style.display = 'block';
+  document.getElementById('assistanceSection').style.display = 'none';
+}
+
+async function loadAssistance() {
+  const res = await fetch(`/api/assistance/${activeClient}`);
+  const rows = await res.json();
+  document.getElementById('assistBody').innerHTML = rows.map(r => `
+    <tr>
+      <td>${r.ASSISTANCE_DATE}</td>
+      <td>${r.ASSISTANCE}</td>
+      <td>${r.ADDITIONAL_ASSISTANCE || ''}</td>
+      <td style="display:flex; gap:8px;">
+        <button class="btn btn-outline" onclick="editAssist('${r.ASSISTANCE_DATE}', ${r.ASSISTANCE_CODE}, '${(r.ADDITIONAL_ASSISTANCE || '').replace(/'/g, "\\'")}')">Edit</button>
+        <button class="btn btn-danger" onclick="deleteAssist('${r.ASSISTANCE_DATE}')">Delete</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function editAssist(date, code, notes) {
+  document.getElementById('editOriginalDate').value = date;
+  document.getElementById('assistDate').value = date;
+  document.getElementById('assistCode').value = code;
+  document.getElementById('assistNotes').value = notes;
+  document.getElementById('assistSubmitBtn').innerText = 'Update Record';
+}
+
+async function saveAssistance(e) {
+  e.preventDefault();
+  const original_date = document.getElementById('editOriginalDate').value;
+  const payload = {
+    client_number: activeClient,
+    original_date,
+    assistance_date: document.getElementById('assistDate').value,
+    assistance_code: document.getElementById('assistCode').value,
+    additional_assistance: document.getElementById('assistNotes').value
+  };
+  await fetch('/api/assistance', {
+    method: original_date ? 'PUT' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  document.getElementById('editOriginalDate').value = '';
+  document.getElementById('assistNotes').value = '';
+  document.getElementById('assistSubmitBtn').innerText = 'Add Assistance';
+  loadAssistance();
+}
+
+async function deleteAssist(date) {
+  if (!confirm('Delete this assistance record?')) return;
+  await fetch('/api/assistance', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_number: activeClient, assistance_date: date })
+  });
+  loadAssistance();
+}
+init();
+</script>
+</main></body></html>

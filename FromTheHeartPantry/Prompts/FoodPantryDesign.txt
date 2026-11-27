@@ -1,0 +1,434 @@
+Context:
+Generate a node.js application that accesses an Oracle database in the Oracle cloud using Oracle identity management for authentication and authorization.
+
+The application is to be able to run in three environments. These are development, test, and production. Each environment should have its own 
+port on localhost which will be referenced by different subdomains. Each environment will use the same Oracle database. The development environment will
+use the FOODPANTYDEV schema. The test environment will use the FOODPANTYTEST schema. The production environment will use the FOODPANTRYPROD schema.
+
+This application optimized for tablets with a touch screen interface. 
+
+Database:
+The database connection is "jdbc:oracle:thin:@(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1522)(host=adb.us-ashburn-1.oraclecloud.com))(connect_data=(service_name=g71b358f875b102_fromtheheart_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))"
+
+Authentication:
+The domain URL: https://idcs-c238a193eec2496487a7d765b2736a2e.identity.oraclecloud.com:443
+The regional URL: https://idcs-c238a193eec2496487a7d765b2736a2e.us-ashburn-idcs-5.identity.us-ashburn-1.oci.oraclecloud.com:443
+
+Database: 
+There are three schema accounts.
+Schema: FOODPANTYDEV Password: 1zlVM5jHgu0KAo7Z
+Schema: FOODPANTYTEST Password: zvSMLOnO41z1BjY4
+Schema: FOODPANTRYPROD Password: vRR4me7QMxK4576n
+
+Each schema was created with the following SQL.
+
+
+DROP VIEW client_distributions CASCADE CONSTRAINTS 
+;
+
+DROP TABLE assistance_provided CASCADE CONSTRAINTS;
+
+DROP TABLE assistance_types CASCADE CONSTRAINTS;
+
+DROP TABLE clients CASCADE CONSTRAINTS;
+
+DROP TABLE distributions CASCADE CONSTRAINTS;
+
+DROP TABLE household_members CASCADE CONSTRAINTS;
+
+DROP TABLE items CASCADE CONSTRAINTS;
+
+DROP TABLE races CASCADE CONSTRAINTS;
+
+-- predefined type, no DDL - MDSYS.SDO_GEOMETRY
+
+-- predefined type, no DDL - XMLTYPE
+
+CREATE TABLE assistance_provided (
+    client_number         NUMBER(6) NOT NULL,
+    assistance_date       DATE NOT NULL,
+    assistance_code       NUMBER(2) NOT NULL,
+    additional_assistance VARCHAR2(2000)
+);
+
+ALTER TABLE assistance_provided ADD CONSTRAINT assistance_provided_pk PRIMARY KEY ( client_number,
+                                                                                                 assistance_date );
+
+CREATE TABLE assistance_types (
+    assistance_code NUMBER(2) NOT NULL,
+    assistance      VARCHAR2(40) NOT NULL
+);
+
+INSERT INTO assistance_types VALUES ( 10,
+                                      'Food' );
+
+INSERT INTO assistance_types VALUES ( 20,
+                                      'Utilities' );
+
+INSERT INTO assistance_types VALUES ( 30,
+                                      'Household' );
+
+INSERT INTO assistance_types VALUES ( 40,
+                                      'Other' );
+
+ALTER TABLE assistance_types ADD CONSTRAINT assistance_types_pk PRIMARY KEY ( assistance_code );
+
+CREATE TABLE clients (
+    client_number      NUMBER(6) NOT NULL,
+    first_name         VARCHAR2(40),
+    middle_name        VARCHAR2(40),
+    last_name          VARCHAR2(40),
+    address_line1      VARCHAR2(80),
+    address_line2      VARCHAR2(80),
+    city               VARCHAR2(80),
+    state              VARCHAR2(80),
+    zip_code           VARCHAR2(40),
+    county             VARCHAR2(40),
+    household_income   NUMBER(9, 2),
+    phone_number       NUMBER(10),
+    email_address      VARCHAR2(120),
+    photo_release_date DATE
+);
+
+COMMENT ON COLUMN clients.client_number IS
+    'Client ID';
+
+ALTER TABLE clients ADD CONSTRAINT clients_pk PRIMARY KEY ( client_number );
+
+CREATE TABLE distributions (
+    client_number     NUMBER(6) NOT NULL,
+    item_code         NUMBER(5) NOT NULL,
+    distribution_date DATE NOT NULL
+);
+
+ALTER TABLE distributions
+    ADD CONSTRAINT distributions_pk PRIMARY KEY ( client_number,
+                                                  item_code,
+                                                  distribution_date );
+
+CREATE TABLE household_members (
+    client_number  NUMBER(6) NOT NULL,
+    sequence        NUMBER(2) NOT NULL,
+    first_name      VARCHAR2(40),
+    middle_name     VARCHAR2(40),
+    last_name       VARCHAR2(40),
+    age             NUMBER(3),
+    sex             CHAR(1),
+    race_code       NUMBER(2) NOT NULL,
+    veteran         CHAR(1),
+    active_military CHAR(1)
+);
+
+COMMENT ON COLUMN household_members.sex IS
+    'M/F';
+
+ALTER TABLE household_members ADD CONSTRAINT household_members_pk PRIMARY KEY ( cliient_number,
+                                                                                             sequence );
+
+CREATE TABLE items (
+    item_code NUMBER(5) NOT NULL,
+    item      VARCHAR2(80),
+    sequence  NUMBER(5),
+    shelf     NUMBER(5),
+    available CHAR(1)
+);
+
+COMMENT ON COLUMN items.shelf IS
+    'Shelf number organized in increasing values going around the pantry. Odd numbers are on the left and even numbers are on the right.'
+    ;
+
+INSERT INTO items VALUES ( 10,
+                           'Milk',
+                           10,
+                           10,
+                           1 );
+
+INSERT INTO items VALUES ( 20,
+                           'Grape Juice',
+                           20,
+                           20,
+                           1 );
+
+INSERT INTO items VALUES ( 30,
+                           'Butter',
+                           30,
+                           30,
+                           1 );
+
+INSERT INTO items VALUES ( 40,
+                           'Cheese',
+                           40,
+                           40,
+                           1 );
+
+INSERT INTO items VALUES ( 50,
+                           'Eggs',
+                           50,
+                           50,
+                           1 );
+
+INSERT INTO items VALUES ( 60,
+                           'Almonds',
+                           60,
+                           60,
+                           1 );
+
+INSERT INTO items VALUES ( 70,
+                           'Dried Plums',
+                           70,
+                           70,
+                           1 );
+
+INSERT INTO items VALUES ( 80,
+                           'Cereal',
+                           80,
+                           80,
+                           1 );
+
+INSERT INTO items VALUES ( 90,
+                           'Diced Tomatoes',
+                           90,
+                           90,
+                           1 );
+
+INSERT INTO items VALUES ( 100,
+                           'Can Green Beans',
+                           100,
+                           100,
+                           1 );
+
+INSERT INTO items VALUES ( 110,
+                           'Canned Peas',
+                           110,
+                           110,
+                           1 );
+
+INSERT INTO items VALUES ( 120,
+                           'Rice',
+                           120,
+                           120,
+                           1 );
+
+INSERT INTO items VALUES ( 130,
+                           'Frozen Peaches',
+                           130,
+                           130,
+                           1 );
+
+INSERT INTO items VALUES ( 140,
+                           'Spaghetti Sauce',
+                           140,
+                           140,
+                           1 );
+
+INSERT INTO items VALUES ( 150,
+                           'Peanut Butter',
+                           150,
+                           150,
+                           1 );
+
+INSERT INTO items VALUES ( 160,
+                           'Dried Lentils',
+                           160,
+                           160,
+                           1 );
+
+INSERT INTO items VALUES ( 170,
+                           'Dried Pintos',
+                           170,
+                           170,
+                           1 );
+
+INSERT INTO items VALUES ( 180,
+                           'Fried Black Beans',
+                           180,
+                           180,
+                           1 );
+
+INSERT INTO items VALUES ( 190,
+                           'Chicken Breast',
+                           190,
+                           190,
+                           1 );
+
+INSERT INTO items VALUES ( 200,
+                           'Canned Pork',
+                           200,
+                           200,
+                           1 );
+
+INSERT INTO items VALUES ( 210,
+                           'Fish Nuggets',
+                           210,
+                           210,
+                           1 );
+
+INSERT INTO items VALUES ( 220,
+                           'Beef Stew Pouches',
+                           220,
+                           220,
+                           1 );
+
+INSERT INTO items VALUES ( 230,
+                           'Cream of Mushroom',
+                           230,
+                           230,
+                           1 );
+
+INSERT INTO items VALUES ( 240,
+                           'Instant Potatoes',
+                           240,
+                           240,
+                           1 );
+
+INSERT INTO items VALUES ( 250,
+                           'Elbow Macaroni',
+                           250,
+                           250,
+                           1 );
+
+INSERT INTO items VALUES ( 260,
+                           'Walnuts',
+                           260,
+                           260,
+                           1 );
+
+ALTER TABLE items ADD CONSTRAINT items_pk PRIMARY KEY ( item_code );
+
+CREATE TABLE races (
+    race_code NUMBER(2) NOT NULL,
+    race      VARCHAR2(40)
+);
+
+INSERT INTO races VALUES ( 10,
+                           'White' );
+
+INSERT INTO races VALUES ( 20,
+                           'Black' );
+
+INSERT INTO races VALUES ( 30,
+                           'Asian' );
+
+INSERT INTO races VALUES ( 40,
+                           'American Indian' );
+
+INSERT INTO races VALUES ( 50,
+                           'Alaska Native' );
+
+INSERT INTO races VALUES ( 60,
+                           'Native Hawaiian' );
+
+INSERT INTO races VALUES ( 70,
+                           'Pacific Islander' );
+
+INSERT INTO races VALUES ( 80,
+                           'Middle Eastern' );
+
+INSERT INTO races VALUES ( 90,
+                           'North African' );
+
+INSERT INTO races VALUES ( 95,
+                           'Hispanic ' );
+
+ALTER TABLE races ADD CONSTRAINT races_pk PRIMARY KEY ( race_code );
+
+--  ERROR: FK name length exceeds maximum allowed length(30) 
+ALTER TABLE assistance_provided
+    ADD CONSTRAINT assistance_provided_assistance_types_fk
+        FOREIGN KEY ( assistance_code )
+            REFERENCES assistance_types ( assistance_code );
+
+ALTER TABLE assistance_provided
+    ADD CONSTRAINT assistance_provided_clients_fk
+        FOREIGN KEY ( client_number )
+            REFERENCES clients ( client_number )
+                ON DELETE CASCADE;
+
+ALTER TABLE distributions
+    ADD CONSTRAINT distributions_clients_fk
+        FOREIGN KEY ( client_number )
+            REFERENCES clients ( client_number );
+
+ALTER TABLE distributions
+    ADD CONSTRAINT distributions_items_fk
+        FOREIGN KEY ( item_code )
+            REFERENCES items ( item_code );
+
+ALTER TABLE household_members
+    ADD CONSTRAINT household_members_clients_fk
+        FOREIGN KEY ( cliient_number )
+            REFERENCES clients ( client_number )
+                ON DELETE CASCADE;
+
+ALTER TABLE household_members
+    ADD CONSTRAINT household_members_races_fk
+        FOREIGN KEY ( race_code )
+            REFERENCES races ( race_code );
+
+CREATE OR REPLACE VIEW client_distributions ( client_number, item_code, distribution_date, item, sequence, shelf, available ) AS
+SELECT
+    client_number,
+    distributions.item_code AS item_code,
+    distribution_date,
+    item,
+    sequence,
+    shelf,
+    available
+FROM
+    distributions
+    LEFT OUTER JOIN items ON ( distributions.item_code = items.item_code )
+WHERE
+    items.available = '1' 
+;
+
+
+Code Repository:
+The code for this project will be stored in https://github.com/clarkt2/FromTheHeartPantrry/tree/main.
+
+Commits to this get repository should be automatically deployed to the development application.
+When a  release gets a beta tag, it should be automatically deployed to the test application.
+When a release is made without beta, it should be deployed to production.
+
+
+Authorization:
+Authorization is controled by membership in groups. The following groups are defined.
+
+Database_Administrator
+Client_List_Administrator
+Client_List
+Assistance_Provided
+Distributor
+Reports
+Items
+
+
+Pages:
+
+logon: Displayed when the user has not been authenticated. Requests a username and password and validates them against the Oracle Identity Management.
+	If authentication fails, an error mesage appears and you are returned to the logon screen. If authenticatiion succeeds, group membership is remembered 
+	and you are sent to the home screen.
+	
+home: User must be authenticated to see this page. Displayed after authentication. This screen has a main menu of actions that the user is authorized for.
+
+database status: User must be authenticated and a member of the Database_Administrator group. Displays the amount of space used/remaining in the DATA 
+	tablespace. There are also options to download the data from all tables in CSV, Excel, and Oracle DMP formats.
+
+client list: User must be authenticated and a member of Client_List or Client_List_Administrator to view this screen. This screen shows a list of clients from the clients table. 
+	The default sort is alpabetical. Allow sorting by any column. If a client is selected, a window opens with the full details of the client. A member of 
+	the Client_List_Administrator group also has the option to add, delete, or edit users. The household members are edited as part of the cliient record. All client data except client_number, first_name, and last_name is
+	considered sensitive.
+	
+assistance provided: User must be authenticated and a member of Assistance_Provided. This screen allows a client to be selected by name or number from a 
+	client list. The list can be sorted by any column. Once selected, a list of assistance provided for the client is displayed. This list can be sorted by
+	any column. This user can add, edit, or delete assistance provided records for the user.
+	
+distributions: 	User must be authenticated and a member of Distributor. This screen allows a client to be selected by name or number from a 
+	client list. The list can be sorted by any column. Once selected, a list of items available is displayed. The list can be sorted by any column. A 
+	checkbox is provided for each item. When checked a record is created in the distributions table for the client and the distribution date. When unchecked,
+	the record is deleted.
+	
+items: User must be authenticated and a member of Items. This screen presents a list of items with a checkbox for available. Items can be sorted by any column.
+	All fields except item_code are editiable. Items can be added and deleted.
+	
+reports: User must be authenticated and a member of Reports. A report of the items distributed to clients in the last four weeks downloadable in PDF and Excel
+	format.

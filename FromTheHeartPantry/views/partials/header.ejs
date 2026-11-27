@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>From The Heart Pantry - <%= env.label %></title>
+  <link rel="stylesheet" href="/css/tablet.css">
+</head>
+<body>
+  <header class="topbar">
+    <div style="display:flex; align-items:center;">
+      <a href="/home" style="color:#fff; text-decoration:none; font-weight:700; font-size:20px;">
+        From The Heart Pantry
+      </a>
+      <span class="env-badge" style="background:<%= env.badgeColor %>"><%= env.label %></span>
+    </div>
+    <% if (typeof user !== 'undefined' && user) { %>
+      <div style="display:flex; align-items:center; gap:12px;">
+        <a href="/home" class="btn btn-outline" style="min-height:42px; padding:6px 14px;">Menu</a>
+        <form action="/logout" method="POST" style="margin:0;">
+          <button type="submit" class="btn btn-danger" style="min-height:42px; padding:6px 14px;">Log Off</button>
+        </form>
+      </div>
+    <% } %>
+  </header>
+  <main class="container">

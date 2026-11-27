@@ -1,0 +1,24 @@
+<%- include('partials/header', { user: null }) %>
+<div style="max-width: 480px; margin: 40px auto; background: #fff; padding: 32px; border-radius: 16px; border: 1px solid #cbd5e1;">
+  <h1 style="margin-top:0;">Staff Sign In</h1>
+  <p style="color:#475569;">Sign in with your Oracle Identity Management credentials.</p>
+
+  <% if (error) { %>
+    <div style="background:#fee2e2; color:#991b1b; padding:14px; border-radius:10px; margin-bottom:16px; font-weight:600;">
+      <%= error %>
+    </div>
+  <% } %>
+
+  <form action="/logon" method="POST">
+    <div style="margin-bottom:16px;">
+      <label style="display:block; font-weight:600; margin-bottom:6px;">Username</label>
+      <input type="text" name="username" required autocomplete="username" autocapitalize="none">
+    </div>
+    <div style="margin-bottom:24px;">
+      <label style="display:block; font-weight:600; margin-bottom:6px;">Password</label>
+      <input type="password" name="password" required autocomplete="current-password">
+    </div>
+    <button type="submit" class="btn btn-primary" style="width:100%;">Log On</button>
+  </form>
+</div>
+</main></body></html>

@@ -1,0 +1,115 @@
+<%- include('partials/header') %>
+<h1>Pantry Distributions</h1>
+
+<div id="distClientSelect">
+  <input type="text" id="distSearch" placeholder="Search client by name or number..." onkeyup="filterDistClients()">
+  <div class="table-wrap">
+    <table id="distClientTable">
+      <thead>
+        <tr>
+          <th onclick="sortTable('distClientTable', 0, true)">Client #</th>
+          <th onclick="sortTable('distClientTable', 1)">Last Name</th>
+          <th onclick="sortTable('distClientTable', 2)">First Name</th>
+        </tr>
+      </thead>
+      <tbody id="distClientRows"></tbody>
+    </table>
+  </div>
+</div>
+
+<div id="distChecklistSection" style="display:none;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+    <h2 id="distClientHeader"></h2>
+    <div style="display:flex; gap:12px; align-items:center;">
+      <input type="date" id="distDate" value="<%= today %>" onchange="loadChecklist()" style="width:auto;">
+      <button class="btn btn-outline" onclick="switchClient()">Change Client</button>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <table id="distItemsTable">
+      <thead>
+        <tr>
+          <th>Distributed</th>
+          <th onclick="sortTable('distItemsTable', 1, true)">Sequence</th>
+          <th onclick="sortTable('distItemsTable', 2)">Item</th>
+          <th onclick="sortTable('distItemsTable', 3, true)">Shelf</th>
+        </tr>
+      </thead>
+      <tbody id="distItemsBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+let distClients = [];
+let currentDistClient = null;
+
+async function initDist() {
+  const res = await fetch('/api/clients');
+  distClients = await res.json();
+  renderDistClients(distClients);
+}
+
+function renderDistClients(list) {
+  document.getElementById('distClientRows').innerHTML = list.map(c => `
+    <tr class="tappable-row" onclick="openChecklist(${c.CLIENT_NUMBER}, '${c.FIRST_NAME} ${c.LAST_NAME}')">
+      <td>${c.CLIENT_NUMBER}</td><td>${c.LAST_NAME}</td><td>${c.FIRST_NAME}</td>
+    </tr>
+  `).join('');
+}
+
+function filterDistClients() {
+  const q = document.getElementById('distSearch').value.toLowerCase();
+  renderDistClients(distClients.filter(c => String(c.CLIENT_NUMBER).includes(q) || (c.FIRST_NAME+' '+c.LAST_NAME).toLowerCase().includes(q)));
+}
+
+function openChecklist(id, name) {
+  currentDistClient = id;
+  document.getElementById('distClientHeader').innerText = `Items for #${id} - ${name}`;
+  document.getElementById('distClientSelect').style.display = 'none';
+  document.getElementById('distChecklistSection').style.display = 'block';
+  loadChecklist();
+}
+
+function switchClient() {
+  document.getElementById('distClientSelect').style.display = 'block';
+  document.getElementById('distChecklistSection').style.display = 'none';
+}
+
+async function loadChecklist() {
+  const date = document.getElementById('distDate').value;
+  const res = await fetch(`/api/distributions/${currentDistClient}?date=${date}`);
+  const items = await res.json();
+  document.getElementById('distItemsBody').innerHTML = items.map(i => `
+    <tr class="tappable-row" onclick="toggleRowCheck(this, ${i.ITEM_CODE})">
+      <td><input type="checkbox" class="tablet-check" ${i.CHECKED ? 'checked' : ''} onclick="event.stopPropagation(); toggleItem(${i.ITEM_CODE}, this.checked)"></td>
+      <td>${i.SEQUENCE}</td>
+      <td><strong>${i.ITEM}</strong></td>
+      <td>Shelf ${i.SHELF} (${i.SHELF % 2 === 1 ? 'Left' : 'Right'})</td>
+    </tr>
+  `).join('');
+}
+
+function toggleRowCheck(row, itemCode) {
+  const cb = row.querySelector('input[type="checkbox"]');
+  cb.checked = !cb.checked;
+  toggleItem(itemCode, cb.checked);
+}
+
+async function toggleItem(itemCode, checked) {
+  await fetch('/api/distributions/toggle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      client_number: currentDistClient,
+      item_code: itemCode,
+      distribution_date: document.getElementById('distDate').value,
+      checked
+    })
+  });
+}
+initDist();
+</script>
+</main></body></html>
