@@ -25,6 +25,7 @@
 
   <form onsubmit="saveAssistance(event)" style="background:#fff; padding:18px; border-radius:12px; border:1px solid #cbd5e1; margin-top:12px;">
     <input type="hidden" id="editOriginalDate">
+    <input type="hidden" id="editOriginalCode">
     <div class="form-grid">
       <div>
         <label>Date</label>
@@ -42,8 +43,9 @@
         <label>Additional Details</label>
         <input type="text" id="assistNotes" placeholder="Optional notes...">
       </div>
-      <div style="display:flex; align-items:flex-end;">
+      <div style="display:flex; align-items:flex-end; gap:8px;">
         <button type="submit" class="btn btn-success" style="width:100%;" id="assistSubmitBtn">Add Assistance</button>
+        <button type="button" class="btn btn-outline" id="assistCancelBtn" style="display:none;" onclick="resetAssistForm()">Cancel</button>
       </div>
     </div>
   </form>
@@ -67,6 +69,7 @@
 <script>
 let clients = [];
 let activeClient = null;
+let assistRows = [];
 
 async function init() {
   const res = await fetch('/api/clients');
@@ -75,20 +78,33 @@ async function init() {
 }
 
 function renderClients(list) {
-  document.getElementById('clientRows').innerHTML = list.map(c => `
-    <tr class="tappable-row" onclick="selectClient(${c.CLIENT_NUMBER}, '${c.FIRST_NAME} ${c.LAST_NAME}')">
-      <td>${c.CLIENT_NUMBER}</td><td>${c.LAST_NAME}</td><td>${c.FIRST_NAME}</td>
-    </tr>
-  `).join('');
+  document.getElementById('clientRows').innerHTML = list.map(c => {
+    const fullName = `${c.FIRST_NAME || ''} ${c.LAST_NAME || ''}`.trim();
+    const escapedName = fullName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    return `
+      <tr class="tappable-row" onclick="selectClient(${c.CLIENT_NUMBER}, '${escapedName}')">
+        <td>${c.CLIENT_NUMBER}</td><td>${c.LAST_NAME || ''}</td><td>${c.FIRST_NAME || ''}</td>
+      </tr>
+    `;
+  }).join('');
 }
 
 function filterClients() {
   const q = document.getElementById('searchBox').value.toLowerCase();
-  renderClients(clients.filter(c => String(c.CLIENT_NUMBER).includes(q) || (c.FIRST_NAME+' '+c.LAST_NAME).toLowerCase().includes(q)));
+  renderClients(clients.filter(c => String(c.CLIENT_NUMBER).includes(q) || (`${c.FIRST_NAME || ''} ${c.LAST_NAME || ''}`).toLowerCase().includes(q)));
+}
+
+function resetAssistForm() {
+  document.getElementById('editOriginalDate').value = '';
+  document.getElementById('editOriginalCode').value = '';
+  document.getElementById('assistNotes').value = '';
+  document.getElementById('assistSubmitBtn').innerText = 'Add Assistance';
+  document.getElementById('assistCancelBtn').style.display = 'none';
 }
 
 async function selectClient(id, name) {
   activeClient = id;
+  resetAssistForm();
   document.getElementById('selectedClientTitle').innerText = `Assistance for #${id} - ${name}`;
   document.getElementById('clientSelectSection').style.display = 'none';
   document.getElementById('assistanceSection').style.display = 'block';
@@ -96,62 +112,91 @@ async function selectClient(id, name) {
 }
 
 function backToClients() {
+  activeClient = null;
+  resetAssistForm();
   document.getElementById('clientSelectSection').style.display = 'block';
   document.getElementById('assistanceSection').style.display = 'none';
 }
 
 async function loadAssistance() {
   const res = await fetch(`/api/assistance/${activeClient}`);
-  const rows = await res.json();
-  document.getElementById('assistBody').innerHTML = rows.map(r => `
-    <tr>
-      <td>${r.ASSISTANCE_DATE}</td>
-      <td>${r.ASSISTANCE}</td>
-      <td>${r.ADDITIONAL_ASSISTANCE || ''}</td>
-      <td style="display:flex; gap:8px;">
-        <button class="btn btn-outline" onclick="editAssist('${r.ASSISTANCE_DATE}', ${r.ASSISTANCE_CODE}, '${(r.ADDITIONAL_ASSISTANCE || '').replace(/'/g, "\\'")}')">Edit</button>
-        <button class="btn btn-danger" onclick="deleteAssist('${r.ASSISTANCE_DATE}')">Delete</button>
-      </td>
-    </tr>
-  `).join('');
+  if (!res.ok) return;
+  assistRows = await res.json();
+  document.getElementById('assistBody').innerHTML = assistRows.map((r, idx) => {
+    const isFood = Number(r.ASSISTANCE_CODE) === 10 || String(r.ASSISTANCE || '').trim().toLowerCase() === 'food';
+    const distLink = isFood
+      ? `<a href="/distributions?client=${encodeURIComponent(activeClient)}&date=${encodeURIComponent(r.ASSISTANCE_DATE)}" class="btn btn-primary">Distribution Items</a>`
+      : '';
+    return `
+      <tr>
+        <td>${r.ASSISTANCE_DATE}</td>
+        <td>${r.ASSISTANCE}</td>
+        <td>${r.ADDITIONAL_ASSISTANCE || ''}</td>
+        <td style="display:flex; gap:8px; flex-wrap:wrap;">
+          ${distLink}
+          <button type="button" class="btn btn-outline" onclick="editAssist(${idx})">Edit</button>
+          <button type="button" class="btn btn-danger" onclick="deleteAssist(${idx})">Delete</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
 }
 
-function editAssist(date, code, notes) {
-  document.getElementById('editOriginalDate').value = date;
-  document.getElementById('assistDate').value = date;
-  document.getElementById('assistCode').value = code;
-  document.getElementById('assistNotes').value = notes;
+function editAssist(idx) {
+  const r = assistRows[idx];
+  if (!r) return;
+  document.getElementById('editOriginalDate').value = r.ASSISTANCE_DATE;
+  document.getElementById('editOriginalCode').value = r.ASSISTANCE_CODE;
+  document.getElementById('assistDate').value = r.ASSISTANCE_DATE;
+  document.getElementById('assistCode').value = r.ASSISTANCE_CODE;
+  document.getElementById('assistNotes').value = r.ADDITIONAL_ASSISTANCE || '';
   document.getElementById('assistSubmitBtn').innerText = 'Update Record';
+  document.getElementById('assistCancelBtn').style.display = 'inline-flex';
 }
 
 async function saveAssistance(e) {
   e.preventDefault();
   const original_date = document.getElementById('editOriginalDate').value;
+  const original_code = document.getElementById('editOriginalCode').value;
   const payload = {
     client_number: activeClient,
     original_date,
+    original_code,
     assistance_date: document.getElementById('assistDate').value,
     assistance_code: document.getElementById('assistCode').value,
     additional_assistance: document.getElementById('assistNotes').value
   };
-  await fetch('/api/assistance', {
+  const res = await fetch('/api/assistance', {
     method: original_date ? 'PUT' : 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  document.getElementById('editOriginalDate').value = '';
-  document.getElementById('assistNotes').value = '';
-  document.getElementById('assistSubmitBtn').innerText = 'Add Assistance';
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || 'Failed to save assistance record.');
+    return;
+  }
+  resetAssistForm();
   loadAssistance();
 }
 
-async function deleteAssist(date) {
-  if (!confirm('Delete this assistance record?')) return;
-  await fetch('/api/assistance', {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_number: activeClient, assistance_date: date })
+async function deleteAssist(idx) {
+  const r = assistRows[idx];
+  if (!r) return;
+  if (!confirm(`Delete ${r.ASSISTANCE} assistance record for ${r.ASSISTANCE_DATE}?`)) return;
+  const params = new URLSearchParams({
+    client_number: activeClient,
+    assistance_date: r.ASSISTANCE_DATE,
+    assistance_code: r.ASSISTANCE_CODE
   });
+  const res = await fetch(`/api/assistance?${params.toString()}`, {
+    method: 'DELETE'
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || 'Failed to delete assistance record.');
+    return;
+  }
   loadAssistance();
 }
 init();

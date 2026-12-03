@@ -290,88 +290,170 @@ router.delete('/clients/:id', requireAuth, requireGroup('Client_List_Administrat
 });
 
 router.get('/assistance/:clientId', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
-  const result = await db.execute(`
-    SELECT
-      ap.client_number,
-      TO_CHAR(ap.assistance_date, 'YYYY-MM-DD') AS assistance_date,
-      ap.assistance_code,
-      at.assistance,
-      ap.additional_assistance
-    FROM assistance_provided ap
-    JOIN assistance_types at ON ap.assistance_code = at.assistance_code
-    WHERE ap.client_number = :id
-    ORDER BY ap.assistance_date DESC
-  `, { id: Number(req.params.clientId) });
-  res.json(result.rows);
+  try {
+    const result = await db.execute(`
+      SELECT
+        ap.client_number,
+        TO_CHAR(ap.assistance_date, 'YYYY-MM-DD') AS assistance_date,
+        ap.assistance_code,
+        at.assistance,
+        ap.additional_assistance
+      FROM assistance_provided ap
+      JOIN assistance_types at ON ap.assistance_code = at.assistance_code
+      WHERE ap.client_number = :id
+      ORDER BY ap.assistance_date DESC, ap.assistance_code ASC
+    `, { id: Number(req.params.clientId) });
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.post('/assistance', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
-  const { client_number, assistance_date, assistance_code, additional_assistance } = req.body;
-  await db.execute(`
-    INSERT INTO assistance_provided (client_number, assistance_date, assistance_code, additional_assistance)
-    VALUES (:client_number, TO_DATE(:assistance_date, 'YYYY-MM-DD'), :assistance_code, :additional_assistance)
-  `, {
-    client_number: Number(client_number),
-    assistance_date,
-    assistance_code: Number(assistance_code),
-    additional_assistance: additional_assistance || null
-  });
-  res.json({ success: true });
+  try {
+    const { client_number, assistance_date, assistance_code, additional_assistance } = req.body;
+    await db.execute(`
+      INSERT INTO assistance_provided (client_number, assistance_date, assistance_code, additional_assistance)
+      VALUES (:client_number, TO_DATE(:assistance_date, 'YYYY-MM-DD'), :assistance_code, :additional_assistance)
+    `, {
+      client_number: Number(client_number),
+      assistance_date,
+      assistance_code: Number(assistance_code),
+      additional_assistance: additional_assistance || null
+    });
+    res.json({ success: true });
+  } catch (err) {
+    if (err.errorNum === 1) {
+      return res.status(409).json({
+        error: 'This assistance record already exists for this date (or the database primary key on ASSISTANCE_PROVIDED needs to include ASSISTANCE_CODE).'
+      });
+    }
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.put('/assistance', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
-  const { client_number, original_date, assistance_date, assistance_code, additional_assistance } = req.body;
-  await db.execute(`
-    UPDATE assistance_provided
-    SET assistance_date = TO_DATE(:assistance_date, 'YYYY-MM-DD'),
-        assistance_code = :assistance_code,
-        additional_assistance = :additional_assistance
-    WHERE client_number = :client_number
-      AND TRUNC(assistance_date) = TO_DATE(:original_date, 'YYYY-MM-DD')
-  `, {
-    client_number: Number(client_number),
-    original_date,
-    assistance_date,
-    assistance_code: Number(assistance_code),
-    additional_assistance: additional_assistance || null
-  });
-  res.json({ success: true });
+  try {
+    const {
+      client_number,
+      original_date,
+      original_code,
+      assistance_date,
+      assistance_code,
+      additional_assistance
+    } = req.body;
+    const binds = {
+      client_number: Number(client_number),
+      original_date,
+      assistance_date,
+      assistance_code: Number(assistance_code),
+      additional_assistance: additional_assistance || null
+    };
+    let whereSql = `
+      WHERE client_number = :client_number
+        AND TRUNC(assistance_date) = TO_DATE(:original_date, 'YYYY-MM-DD')
+    `;
+    if (original_code !== undefined && original_code !== null && original_code !== '') {
+      whereSql += ` AND assistance_code = :original_code`;
+      binds.original_code = Number(original_code);
+    }
+    await db.execute(`
+      UPDATE assistance_provided
+      SET assistance_date = TO_DATE(:assistance_date, 'YYYY-MM-DD'),
+          assistance_code = :assistance_code,
+          additional_assistance = :additional_assistance
+      ${whereSql}
+    `, binds);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.delete('/assistance', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
-  const { client_number, assistance_date } = req.body;
-  await db.execute(`
-    DELETE FROM assistance_provided
-    WHERE client_number = :client_number
-      AND TRUNC(assistance_date) = TO_DATE(:assistance_date, 'YYYY-MM-DD')
-  `, {
-    client_number: Number(client_number),
-    assistance_date
-  });
-  res.json({ success: true });
+  try {
+    const client_number = req.query.client_number ?? req.body?.client_number;
+    const assistance_date = req.query.assistance_date ?? req.body?.assistance_date;
+    const assistance_code = req.query.assistance_code ?? req.body?.assistance_code;
+
+    if (!client_number || !assistance_date) {
+      return res.status(400).json({ error: 'client_number and assistance_date are required' });
+    }
+
+    const binds = {
+      client_number: Number(client_number),
+      assistance_date
+    };
+    let whereSql = `
+      WHERE client_number = :client_number
+        AND TRUNC(assistance_date) = TO_DATE(:assistance_date, 'YYYY-MM-DD')
+    `;
+    if (assistance_code !== undefined && assistance_code !== null && assistance_code !== '') {
+      whereSql += ` AND assistance_code = :assistance_code`;
+      binds.assistance_code = Number(assistance_code);
+    }
+
+    const result = await db.execute(`DELETE FROM assistance_provided ${whereSql}`, binds);
+    res.json({ success: true, rowsAffected: result.rowsAffected });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/distributions', requireAuth, requireGroup('Distributor'), async (req, res) => {
+  try {
+    const dateStr = req.query.date || new Date().toISOString().split('T')[0];
+    const result = await db.execute(`
+      SELECT
+        d.client_number,
+        d.item_code,
+        TO_CHAR(d.distribution_date, 'YYYY-MM-DD') AS distribution_date,
+        i.item,
+        i.sequence,
+        i.shelf
+      FROM distributions d
+      JOIN items i ON d.item_code = i.item_code
+      WHERE TRUNC(d.distribution_date) = TO_DATE(:dist_date, 'YYYY-MM-DD')
+      ORDER BY d.client_number ASC, i.sequence ASC, i.item ASC
+    `, {
+      dist_date: dateStr
+    });
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.get('/distributions/:clientId', requireAuth, requireGroup('Distributor'), async (req, res) => {
-  const dateStr = req.query.date || new Date().toISOString().split('T')[0];
-  const result = await db.execute(`
-    SELECT
-      i.item_code,
-      i.item,
-      i.sequence,
-      i.shelf,
-      CASE WHEN cd.item_code IS NOT NULL THEN 1 ELSE 0 END AS checked
-    FROM items i
-    LEFT JOIN client_distributions cd
-      ON i.item_code = cd.item_code
-      AND cd.client_number = :client_id
-      AND TRUNC(cd.distribution_date) = TO_DATE(:dist_date, 'YYYY-MM-DD')
-    WHERE i.available = '1'
-    ORDER BY i.sequence ASC, i.item ASC
-  `, {
-    client_id: Number(req.params.clientId),
-    dist_date: dateStr
-  });
-  res.json(result.rows);
+  try {
+    const dateStr = req.query.date || new Date().toISOString().split('T')[0];
+    const result = await db.execute(`
+      SELECT
+        i.item_code,
+        i.item,
+        i.sequence,
+        i.shelf,
+        CASE
+          WHEN EXISTS (
+            SELECT 1
+            FROM distributions d
+            WHERE d.item_code = i.item_code
+              AND d.client_number = :client_id
+              AND TRUNC(d.distribution_date) = TO_DATE(:dist_date, 'YYYY-MM-DD')
+          ) THEN 1
+          ELSE 0
+        END AS checked
+      FROM items i
+      WHERE i.available = '1'
+      ORDER BY i.sequence ASC, i.item ASC
+    `, {
+      client_id: Number(req.params.clientId),
+      dist_date: dateStr
+    });
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.post('/distributions/toggle', requireAuth, requireGroup('Distributor'), async (req, res) => {

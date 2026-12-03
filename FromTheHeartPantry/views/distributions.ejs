@@ -1,5 +1,11 @@
 <%- include('partials/header') %>
-<h1>Pantry Distributions</h1>
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+  <h1 style="margin:0;">Pantry Distributions</h1>
+  <div style="display:flex; gap:10px; align-items:center;">
+    <label for="distDate" style="font-weight:600; white-space:nowrap;">Distribution Date:</label>
+    <input type="date" id="distDate" value="<%= today %>" onchange="onDistDateChange()" style="width:auto;">
+  </div>
+</div>
 
 <div id="distClientSelect">
   <input type="text" id="distSearch" placeholder="Search client by name or number..." onkeyup="filterDistClients()">
@@ -10,6 +16,7 @@
           <th onclick="sortTable('distClientTable', 0, true)">Client #</th>
           <th onclick="sortTable('distClientTable', 1)">Last Name</th>
           <th onclick="sortTable('distClientTable', 2)">First Name</th>
+          <th onclick="sortTable('distClientTable', 3, true)">Items Distributed</th>
         </tr>
       </thead>
       <tbody id="distClientRows"></tbody>
@@ -20,10 +27,7 @@
 <div id="distChecklistSection" style="display:none;">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
     <h2 id="distClientHeader"></h2>
-    <div style="display:flex; gap:12px; align-items:center;">
-      <input type="date" id="distDate" value="<%= today %>" onchange="loadChecklist()" style="width:auto;">
-      <button class="btn btn-outline" onclick="switchClient()">Change Client</button>
-    </div>
+    <button class="btn btn-outline" onclick="switchClient()">Change Client</button>
   </div>
 
   <div class="table-wrap">
@@ -44,25 +48,84 @@
 <script src="/js/app.js"></script>
 <script>
 let distClients = [];
+let dateDistributions = [];
+let distCountsByClient = {};
 let currentDistClient = null;
 
 async function initDist() {
-  const res = await fetch('/api/clients');
-  distClients = await res.json();
-  renderDistClients(distClients);
+  const params = new URLSearchParams(window.location.search);
+  const paramDate = params.get('date');
+  const paramClient = params.get('client');
+  if (paramDate) {
+    document.getElementById('distDate').value = paramDate;
+  }
+
+  const [clientsRes] = await Promise.all([
+    fetch('/api/clients'),
+    fetchDistributions()
+  ]);
+  if (clientsRes.ok) {
+    distClients = await clientsRes.json();
+  }
+  filterDistClients();
+
+  if (paramClient) {
+    const target = distClients.find(c => String(c.CLIENT_NUMBER) === String(paramClient));
+    if (target) {
+      const fullName = `${target.FIRST_NAME || ''} ${target.LAST_NAME || ''}`.trim();
+      openChecklist(target.CLIENT_NUMBER, fullName);
+    } else {
+      openChecklist(Number(paramClient), '');
+    }
+  }
+}
+
+async function fetchDistributions() {
+  const date = document.getElementById('distDate').value;
+  const res = await fetch(`/api/distributions?date=${encodeURIComponent(date)}`);
+  if (!res.ok) {
+    dateDistributions = [];
+    distCountsByClient = {};
+    return;
+  }
+  const rows = await res.json();
+  dateDistributions = Array.isArray(rows) ? rows : [];
+  distCountsByClient = {};
+  for (const d of dateDistributions) {
+    distCountsByClient[d.CLIENT_NUMBER] = (distCountsByClient[d.CLIENT_NUMBER] || 0) + 1;
+  }
+}
+
+async function onDistDateChange() {
+  await fetchDistributions();
+  filterDistClients();
+  if (currentDistClient !== null) {
+    await loadChecklist();
+  }
 }
 
 function renderDistClients(list) {
-  document.getElementById('distClientRows').innerHTML = list.map(c => `
-    <tr class="tappable-row" onclick="openChecklist(${c.CLIENT_NUMBER}, '${c.FIRST_NAME} ${c.LAST_NAME}')">
-      <td>${c.CLIENT_NUMBER}</td><td>${c.LAST_NAME}</td><td>${c.FIRST_NAME}</td>
-    </tr>
-  `).join('');
+  document.getElementById('distClientRows').innerHTML = list.map(c => {
+    const fullName = `${c.FIRST_NAME || ''} ${c.LAST_NAME || ''}`.trim();
+    const escapedName = fullName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const count = distCountsByClient[c.CLIENT_NUMBER] || 0;
+    return `
+      <tr class="tappable-row" onclick="openChecklist(${c.CLIENT_NUMBER}, '${escapedName}')">
+        <td>${c.CLIENT_NUMBER}</td>
+        <td>${c.LAST_NAME || ''}</td>
+        <td>${c.FIRST_NAME || ''}</td>
+        <td>${count}</td>
+      </tr>
+    `;
+  }).join('');
 }
 
 function filterDistClients() {
   const q = document.getElementById('distSearch').value.toLowerCase();
-  renderDistClients(distClients.filter(c => String(c.CLIENT_NUMBER).includes(q) || (c.FIRST_NAME+' '+c.LAST_NAME).toLowerCase().includes(q)));
+  renderDistClients(distClients.filter(c =>
+    String(c.CLIENT_NUMBER).includes(q) ||
+    (`${c.FIRST_NAME || ''} ${c.LAST_NAME || ''}`).toLowerCase().includes(q)
+  ));
 }
 
 function openChecklist(id, name) {
@@ -73,14 +136,18 @@ function openChecklist(id, name) {
   loadChecklist();
 }
 
-function switchClient() {
+async function switchClient() {
+  currentDistClient = null;
   document.getElementById('distClientSelect').style.display = 'block';
   document.getElementById('distChecklistSection').style.display = 'none';
+  await fetchDistributions();
+  filterDistClients();
 }
 
 async function loadChecklist() {
   const date = document.getElementById('distDate').value;
-  const res = await fetch(`/api/distributions/${currentDistClient}?date=${date}`);
+  const res = await fetch(`/api/distributions/${currentDistClient}?date=${encodeURIComponent(date)}`);
+  if (!res.ok) return;
   const items = await res.json();
   document.getElementById('distItemsBody').innerHTML = items.map(i => `
     <tr class="tappable-row" onclick="toggleRowCheck(this, ${i.ITEM_CODE})">
@@ -99,16 +166,38 @@ function toggleRowCheck(row, itemCode) {
 }
 
 async function toggleItem(itemCode, checked) {
-  await fetch('/api/distributions/toggle', {
+  const date = document.getElementById('distDate').value;
+  const res = await fetch('/api/distributions/toggle', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       client_number: currentDistClient,
       item_code: itemCode,
-      distribution_date: document.getElementById('distDate').value,
+      distribution_date: date,
       checked
     })
   });
+  if (res.ok) {
+    if (checked) {
+      const exists = dateDistributions.some(
+        d => Number(d.CLIENT_NUMBER) === Number(currentDistClient) && Number(d.ITEM_CODE) === Number(itemCode)
+      );
+      if (!exists) {
+        dateDistributions.push({
+          CLIENT_NUMBER: Number(currentDistClient),
+          ITEM_CODE: Number(itemCode),
+          DISTRIBUTION_DATE: date
+        });
+      }
+    } else {
+      dateDistributions = dateDistributions.filter(
+        d => !(Number(d.CLIENT_NUMBER) === Number(currentDistClient) && Number(d.ITEM_CODE) === Number(itemCode))
+      );
+    }
+    distCountsByClient[currentDistClient] = dateDistributions.filter(
+      d => Number(d.CLIENT_NUMBER) === Number(currentDistClient)
+    ).length;
+  }
 }
 initDist();
 </script>

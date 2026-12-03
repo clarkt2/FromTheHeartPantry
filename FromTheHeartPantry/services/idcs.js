@@ -32,7 +32,7 @@ async function authenticateUser(username, password) {
 
   let userProfile;
   try {
-    const meResp = await axios.get(`${baseUrl}/admin/v1/Me`, {
+    const meResp = await axios.get(`${baseUrl}/admin/v1/Me?attributes=groups.display`, {
       headers: { 'Authorization': `Bearer ${userAccessToken}` }
     });
     userProfile = meResp.data;
