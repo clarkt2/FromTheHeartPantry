@@ -7,6 +7,38 @@ const db = require('../services/db');
 const config = require('../config/environments');
 const { requireAuth, requireGroup } = require('../middleware/auth');
 
+function getAuditUser(req) {
+  return req.session?.user?.username || req.session?.user?.displayName || null;
+}
+
+async function insertHouseholdMembers(conn, clientNum, household, auditUser) {
+  for (let i = 0; i < household.length; i++) {
+    const m = household[i];
+    await conn.execute(`
+      INSERT INTO household_members (
+        client_number, sequence, first_name, middle_name, last_name, age, sex, race_code, veteran, active_military,
+        created_by, created_at, modified_by, modified_at
+      ) VALUES (
+        :client_number, :sequence, :first_name, :middle_name, :last_name, :age, :sex, :race_code, :veteran, :active_military,
+        :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
+      )
+    `, {
+      client_number: clientNum,
+      sequence: i + 1,
+      first_name: m.FIRST_NAME || null,
+      middle_name: m.MIDDLE_NAME || null,
+      last_name: m.LAST_NAME || null,
+      age: m.AGE ? Number(m.AGE) : null,
+      sex: m.SEX || null,
+      race_code: Number(m.RACE_CODE || 10),
+      veteran: m.VETERAN || 'N',
+      active_military: m.ACTIVE_MILITARY || 'N',
+      created_by: auditUser,
+      modified_by: auditUser
+    });
+  }
+}
+
 const TABLES = [
   'ASSISTANCE_TYPES',
   'RACES',
@@ -146,6 +178,7 @@ router.get('/clients/:id', requireAuth, requireGroup('Client_List', 'Client_List
 
 router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), async (req, res) => {
   const { client, household = [] } = req.body;
+  const auditUser = getAuditUser(req);
   const conn = await db.getConnection();
   try {
     let clientNum = client.CLIENT_NUMBER;
@@ -157,11 +190,13 @@ router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), 
     await conn.execute(`
       INSERT INTO clients (
         client_number, first_name, middle_name, last_name, address_line1, address_line2,
-        city, state, zip_code, county, household_income, phone_number, email_address, photo_release_date
+        city, state, zip_code, county, household_income, phone_number, email_address, photo_release_date,
+        created_by, created_at, modified_by, modified_at
       ) VALUES (
         :client_number, :first_name, :middle_name, :last_name, :address_line1, :address_line2,
         :city, :state, :zip_code, :county, :household_income, :phone_number, :email_address,
-        TO_DATE(:photo_release_date, 'YYYY-MM-DD')
+        TO_DATE(:photo_release_date, 'YYYY-MM-DD'),
+        :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
       )
     `, {
       client_number: clientNum,
@@ -177,30 +212,12 @@ router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), 
       household_income: client.HOUSEHOLD_INCOME ? Number(client.HOUSEHOLD_INCOME) : null,
       phone_number: client.PHONE_NUMBER ? Number(String(client.PHONE_NUMBER).replace(/\D/g, '')) : null,
       email_address: client.EMAIL_ADDRESS || null,
-      photo_release_date: client.PHOTO_RELEASE_DATE || null
+      photo_release_date: client.PHOTO_RELEASE_DATE || null,
+      created_by: auditUser,
+      modified_by: auditUser
     });
 
-    for (let i = 0; i < household.length; i++) {
-      const m = household[i];
-      await conn.execute(`
-        INSERT INTO household_members (
-          client_number, sequence, first_name, middle_name, last_name, age, sex, race_code, veteran, active_military
-        ) VALUES (
-          :client_number, :sequence, :first_name, :middle_name, :last_name, :age, :sex, :race_code, :veteran, :active_military
-        )
-      `, {
-        client_number: clientNum,
-        sequence: i + 1,
-        first_name: m.FIRST_NAME || null,
-        middle_name: m.MIDDLE_NAME || null,
-        last_name: m.LAST_NAME || null,
-        age: m.AGE ? Number(m.AGE) : null,
-        sex: m.SEX || null,
-        race_code: Number(m.RACE_CODE || 10),
-        veteran: m.VETERAN || 'N',
-        active_military: m.ACTIVE_MILITARY || 'N'
-      });
-    }
+    await insertHouseholdMembers(conn, clientNum, household, auditUser);
 
     await conn.commit();
     res.json({ success: true, client_number: clientNum });
@@ -215,6 +232,7 @@ router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), 
 router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'), async (req, res) => {
   const clientNum = Number(req.params.id);
   const { client, household = [] } = req.body;
+  const auditUser = getAuditUser(req);
   const conn = await db.getConnection();
   try {
     await conn.execute(`
@@ -231,7 +249,9 @@ router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'
         household_income = :household_income,
         phone_number = :phone_number,
         email_address = :email_address,
-        photo_release_date = TO_DATE(:photo_release_date, 'YYYY-MM-DD')
+        photo_release_date = TO_DATE(:photo_release_date, 'YYYY-MM-DD'),
+        modified_by = :modified_by,
+        modified_at = SYSTIMESTAMP
       WHERE client_number = :client_number
     `, {
       client_number: clientNum,
@@ -247,32 +267,13 @@ router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'
       household_income: client.HOUSEHOLD_INCOME ? Number(client.HOUSEHOLD_INCOME) : null,
       phone_number: client.PHONE_NUMBER ? Number(String(client.PHONE_NUMBER).replace(/\D/g, '')) : null,
       email_address: client.EMAIL_ADDRESS || null,
-      photo_release_date: client.PHOTO_RELEASE_DATE || null
+      photo_release_date: client.PHOTO_RELEASE_DATE || null,
+      modified_by: auditUser
     });
 
     await conn.execute(`DELETE FROM household_members WHERE client_number = :id`, { id: clientNum });
 
-    for (let i = 0; i < household.length; i++) {
-      const m = household[i];
-      await conn.execute(`
-        INSERT INTO household_members (
-          client_number, sequence, first_name, middle_name, last_name, age, sex, race_code, veteran, active_military
-        ) VALUES (
-          :client_number, :sequence, :first_name, :middle_name, :last_name, :age, :sex, :race_code, :veteran, :active_military
-        )
-      `, {
-        client_number: clientNum,
-        sequence: i + 1,
-        first_name: m.FIRST_NAME || null,
-        middle_name: m.MIDDLE_NAME || null,
-        last_name: m.LAST_NAME || null,
-        age: m.AGE ? Number(m.AGE) : null,
-        sex: m.SEX || null,
-        race_code: Number(m.RACE_CODE || 10),
-        veteran: m.VETERAN || 'N',
-        active_military: m.ACTIVE_MILITARY || 'N'
-      });
-    }
+    await insertHouseholdMembers(conn, clientNum, household, auditUser);
 
     await conn.commit();
     res.json({ success: true });
@@ -312,14 +313,23 @@ router.get('/assistance/:clientId', requireAuth, requireGroup('Assistance_Provid
 router.post('/assistance', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
   try {
     const { client_number, assistance_date, assistance_code, additional_assistance } = req.body;
+    const auditUser = getAuditUser(req);
     await db.execute(`
-      INSERT INTO assistance_provided (client_number, assistance_date, assistance_code, additional_assistance)
-      VALUES (:client_number, TO_DATE(:assistance_date, 'YYYY-MM-DD'), :assistance_code, :additional_assistance)
+      INSERT INTO assistance_provided (
+        client_number, assistance_date, assistance_code, additional_assistance,
+        created_by, created_at, modified_by, modified_at
+      )
+      VALUES (
+        :client_number, TO_DATE(:assistance_date, 'YYYY-MM-DD'), :assistance_code, :additional_assistance,
+        :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
+      )
     `, {
       client_number: Number(client_number),
       assistance_date,
       assistance_code: Number(assistance_code),
-      additional_assistance: additional_assistance || null
+      additional_assistance: additional_assistance || null,
+      created_by: auditUser,
+      modified_by: auditUser
     });
     res.json({ success: true });
   } catch (err) {
@@ -347,7 +357,8 @@ router.put('/assistance', requireAuth, requireGroup('Assistance_Provided'), asyn
       original_date,
       assistance_date,
       assistance_code: Number(assistance_code),
-      additional_assistance: additional_assistance || null
+      additional_assistance: additional_assistance || null,
+      modified_by: getAuditUser(req)
     };
     let whereSql = `
       WHERE client_number = :client_number
@@ -361,7 +372,9 @@ router.put('/assistance', requireAuth, requireGroup('Assistance_Provided'), asyn
       UPDATE assistance_provided
       SET assistance_date = TO_DATE(:assistance_date, 'YYYY-MM-DD'),
           assistance_code = :assistance_code,
-          additional_assistance = :additional_assistance
+          additional_assistance = :additional_assistance,
+          modified_by = :modified_by,
+          modified_at = SYSTIMESTAMP
       ${whereSql}
     `, binds);
     res.json({ success: true });
@@ -459,17 +472,26 @@ router.get('/distributions/:clientId', requireAuth, requireGroup('Distributor'),
 router.post('/distributions/toggle', requireAuth, requireGroup('Distributor'), async (req, res) => {
   const { client_number, item_code, distribution_date, checked } = req.body;
   if (checked) {
+    const auditUser = getAuditUser(req);
     await db.execute(`
       MERGE INTO distributions d
       USING DUAL
       ON (d.client_number = :client_number AND d.item_code = :item_code AND TRUNC(d.distribution_date) = TO_DATE(:distribution_date, 'YYYY-MM-DD'))
       WHEN NOT MATCHED THEN
-        INSERT (client_number, item_code, distribution_date)
-        VALUES (:client_number, :item_code, TO_DATE(:distribution_date, 'YYYY-MM-DD'))
+        INSERT (
+          client_number, item_code, distribution_date,
+          created_by, created_at, modified_by, modified_at
+        )
+        VALUES (
+          :client_number, :item_code, TO_DATE(:distribution_date, 'YYYY-MM-DD'),
+          :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
+        )
     `, {
       client_number: Number(client_number),
       item_code: Number(item_code),
-      distribution_date
+      distribution_date,
+      created_by: auditUser,
+      modified_by: auditUser
     });
   } else {
     await db.execute(`
@@ -493,20 +515,29 @@ router.get('/items', requireAuth, requireGroup('Items'), async (req, res) => {
 
 router.post('/items', requireAuth, requireGroup('Items'), async (req, res) => {
   const { item_code, item, sequence, shelf, available } = req.body;
+  const auditUser = getAuditUser(req);
   let code = item_code;
   if (!code) {
     const maxRes = await db.execute(`SELECT NVL(MAX(item_code), 0) + 10 AS next_code FROM items`);
     code = maxRes.rows[0].NEXT_CODE;
   }
   await db.execute(`
-    INSERT INTO items (item_code, item, sequence, shelf, available)
-    VALUES (:item_code, :item, :sequence, :shelf, :available)
+    INSERT INTO items (
+      item_code, item, sequence, shelf, available,
+      created_by, created_at, modified_by, modified_at
+    )
+    VALUES (
+      :item_code, :item, :sequence, :shelf, :available,
+      :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
+    )
   `, {
     item_code: Number(code),
     item,
     sequence: Number(sequence || 0),
     shelf: Number(shelf || 0),
-    available: available ? '1' : '0'
+    available: available ? '1' : '0',
+    created_by: auditUser,
+    modified_by: auditUser
   });
   res.json({ success: true });
 });
@@ -518,14 +549,17 @@ router.put('/items/:code', requireAuth, requireGroup('Items'), async (req, res) 
     SET item = :item,
         sequence = :sequence,
         shelf = :shelf,
-        available = :available
+        available = :available,
+        modified_by = :modified_by,
+        modified_at = SYSTIMESTAMP
     WHERE item_code = :code
   `, {
     code: Number(req.params.code),
     item,
     sequence: Number(sequence),
     shelf: Number(shelf),
-    available: available ? '1' : '0'
+    available: available ? '1' : '0',
+    modified_by: getAuditUser(req)
   });
   res.json({ success: true });
 });
