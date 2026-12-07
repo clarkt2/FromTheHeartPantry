@@ -1,0 +1,135 @@
+<%- include('partials/header') %>
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+  <h1 style="margin:0;">Item Categories</h1>
+  <a href="/items" class="btn btn-outline">Manage Items</a>
+</div>
+
+<div id="catMessage" style="display:none; padding:12px 16px; border-radius:10px; margin-bottom:16px; font-weight:500;"></div>
+
+<form onsubmit="addCategory(event)" style="background:#fff; padding:18px; border-radius:12px; border:1px solid #cbd5e1; margin-bottom:20px;">
+  <div class="form-grid">
+    <div><label for="newCategoryName">Category Name</label><input type="text" id="newCategoryName" maxlength="80" required></div>
+    <div><label for="newCategorySeq">Sequence</label><input type="number" id="newCategorySeq" required></div>
+    <div style="display:flex; align-items:flex-end;">
+      <button type="submit" class="btn btn-primary" style="width:100%;">+ Add Category</button>
+    </div>
+  </div>
+</form>
+
+<div class="table-wrap">
+  <table id="itemCategoriesTable">
+    <thead>
+      <tr>
+        <th onclick="sortTable('itemCategoriesTable', 0, true)">Code</th>
+        <th onclick="sortTable('itemCategoriesTable', 1)">Category</th>
+        <th onclick="sortTable('itemCategoriesTable', 2, true)">Sequence</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="itemCategoriesBody"></tbody>
+  </table>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function showMessage(text, isError = false) {
+  const el = document.getElementById('catMessage');
+  el.textContent = text;
+  el.style.display = 'block';
+  el.style.background = isError ? '#fee2e2' : '#dcfce7';
+  el.style.color = isError ? '#991b1b' : '#166534';
+}
+
+function clearMessage() {
+  const el = document.getElementById('catMessage');
+  el.style.display = 'none';
+  el.textContent = '';
+}
+
+async function loadCategories() {
+  const res = await fetch('/api/item-categories');
+  const categories = await res.json();
+  if (!res.ok) {
+    showMessage(categories.error || 'Failed to load item categories.', true);
+    return;
+  }
+
+  document.getElementById('itemCategoriesBody').innerHTML = categories.map(c => `
+    <tr id="cat-row-${c.ITEM_CATEGORY_CODE}">
+      <td>${c.ITEM_CATEGORY_CODE}</td>
+      <td><input type="text" value="${escapeHtml(c.ITEM_CATEGORY)}" maxlength="80" class="ed-name" required></td>
+      <td><input type="number" value="${c.SEQUENCE}" class="ed-seq" style="width:110px;" required></td>
+      <td style="display:flex; gap:8px;">
+        <button type="button" class="btn btn-success" onclick="saveCategory(${c.ITEM_CATEGORY_CODE})">Save</button>
+        <button type="button" class="btn btn-danger" onclick="deleteCategory(${c.ITEM_CATEGORY_CODE})">Delete</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function addCategory(e) {
+  e.preventDefault();
+  clearMessage();
+  const res = await fetch('/api/item-categories', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      item_category: document.getElementById('newCategoryName').value.trim(),
+      sequence: document.getElementById('newCategorySeq').value
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showMessage(data.error || 'Failed to add item category.', true);
+    return;
+  }
+  e.target.reset();
+  showMessage('Item category added.');
+  await loadCategories();
+}
+
+async function saveCategory(code) {
+  clearMessage();
+  const row = document.getElementById(`cat-row-${code}`);
+  const res = await fetch(`/api/item-categories/${code}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      item_category: row.querySelector('.ed-name').value.trim(),
+      sequence: row.querySelector('.ed-seq').value
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showMessage(data.error || 'Failed to update item category.', true);
+    return;
+  }
+  showMessage('Item category updated.');
+  await loadCategories();
+}
+
+async function deleteCategory(code) {
+  clearMessage();
+  if (!confirm(`Delete item category #${code}?`)) return;
+  const res = await fetch(`/api/item-categories/${code}`, { method: 'DELETE' });
+  const data = await res.json();
+  if (!res.ok) {
+    showMessage(data.error || 'Failed to delete item category.', true);
+    return;
+  }
+  showMessage('Item category deleted.');
+  await loadCategories();
+}
+
+loadCategories();
+</script>
+</main></body></html>

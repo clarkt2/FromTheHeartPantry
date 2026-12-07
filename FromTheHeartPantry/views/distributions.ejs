@@ -30,19 +30,7 @@
     <button class="btn btn-outline" onclick="switchClient()">Change Client</button>
   </div>
 
-  <div class="table-wrap">
-    <table id="distItemsTable">
-      <thead>
-        <tr>
-          <th>Distributed</th>
-          <th onclick="sortTable('distItemsTable', 1, true)">Sequence</th>
-          <th onclick="sortTable('distItemsTable', 2)">Item</th>
-          <th onclick="sortTable('distItemsTable', 3, true)">Shelf</th>
-        </tr>
-      </thead>
-      <tbody id="distItemsBody"></tbody>
-    </table>
-  </div>
+  <div id="distItemsContainer"></div>
 </div>
 
 <script src="/js/app.js"></script>
@@ -144,19 +132,78 @@ async function switchClient() {
   filterDistClients();
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 async function loadChecklist() {
   const date = document.getElementById('distDate').value;
   const res = await fetch(`/api/distributions/${currentDistClient}?date=${encodeURIComponent(date)}`);
   if (!res.ok) return;
   const items = await res.json();
-  document.getElementById('distItemsBody').innerHTML = items.map(i => `
-    <tr class="tappable-row" onclick="toggleRowCheck(this, ${i.ITEM_CODE})">
-      <td><input type="checkbox" class="tablet-check" ${i.CHECKED ? 'checked' : ''} onclick="event.stopPropagation(); toggleItem(${i.ITEM_CODE}, this.checked)"></td>
-      <td>${i.SEQUENCE}</td>
-      <td><strong>${i.ITEM}</strong></td>
-      <td>Shelf ${i.SHELF} (${i.SHELF % 2 === 1 ? 'Left' : 'Right'})</td>
-    </tr>
-  `).join('');
+  const container = document.getElementById('distItemsContainer');
+
+  if (!Array.isArray(items) || items.length === 0) {
+    container.innerHTML = '<div style="background:#fff; padding:18px; border-radius:12px; border:1px solid #cbd5e1; margin-top:16px;">No available items found.</div>';
+    return;
+  }
+
+  const groupMap = new Map();
+  for (const item of items) {
+    const key = item.ITEM_CATEGORY_CODE ?? 'uncategorized';
+    if (!groupMap.has(key)) {
+      groupMap.set(key, {
+        name: item.ITEM_CATEGORY || 'Uncategorized',
+        sequence: item.CATEGORY_SEQUENCE ?? 99999,
+        items: []
+      });
+    }
+    groupMap.get(key).items.push(item);
+  }
+
+  const groups = Array.from(groupMap.values()).sort((a, b) => {
+    if (a.sequence !== b.sequence) return a.sequence - b.sequence;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  });
+
+  container.innerHTML = groups.map((group, idx) => {
+    const sortedItems = [...group.items].sort((a, b) =>
+      String(a.ITEM || '').localeCompare(String(b.ITEM || ''), undefined, { sensitivity: 'base', numeric: true })
+    );
+    const tableId = `distItemsTable-${idx}`;
+    const rowsHtml = sortedItems.map(i => `
+      <tr class="tappable-row" onclick="toggleRowCheck(this, ${i.ITEM_CODE})">
+        <td><input type="checkbox" class="tablet-check" ${i.CHECKED ? 'checked' : ''} onclick="event.stopPropagation(); toggleItem(${i.ITEM_CODE}, this.checked)"></td>
+        <td>${i.SEQUENCE}</td>
+        <td><strong>${escapeHtml(i.ITEM)}</strong></td>
+        <td>Shelf ${i.SHELF} (${i.SHELF % 2 === 1 ? 'Left' : 'Right'})</td>
+      </tr>
+    `).join('');
+
+    return `
+      <div style="margin-top:20px;">
+        <h3 style="margin:0 0 8px 0; font-size:20px; color:var(--primary);">${escapeHtml(group.name)}</h3>
+        <div class="table-wrap" style="margin-top:0;">
+          <table id="${tableId}">
+            <thead>
+              <tr>
+                <th>Distributed</th>
+                <th onclick="sortTable('${tableId}', 1, true)">Sequence</th>
+                <th onclick="sortTable('${tableId}', 2)">Item</th>
+                <th onclick="sortTable('${tableId}', 3, true)">Shelf</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }).join('');
 }
 
 function toggleRowCheck(row, itemCode) {
