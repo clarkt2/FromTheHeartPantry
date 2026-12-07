@@ -87,6 +87,53 @@ async function insertHouseholdMembers(conn, clientNum, household, auditUser, hhC
   }
 }
 
+const MILK_FUND_CATEGORY = 'randy davis milk fund';
+
+function isMilkFundCategory(categoryName) {
+  return String(categoryName || '').trim().toLowerCase() === MILK_FUND_CATEGORY;
+}
+
+async function hasHouseholdMemberUnder18(clientId, referenceDateStr) {
+  const hhClientCol = await getHouseholdClientColumn();
+  const refDate = normalizeDateInput(referenceDateStr) || new Date().toISOString().split('T')[0];
+
+  const result = await db.execute(`
+    SELECT 1 AS has_minor
+    FROM DUAL
+    WHERE EXISTS (
+      SELECT 1
+      FROM household_members h
+      WHERE h.${hhClientCol} = :client_id
+        AND (
+          (
+            h.birthday IS NOT NULL
+            AND h.birthday <= TO_DATE(:ref_date, 'YYYY-MM-DD')
+            AND TRUNC(MONTHS_BETWEEN(TO_DATE(:ref_date, 'YYYY-MM-DD'), h.birthday) / 12) < 18
+          )
+          OR (
+            h.birthday IS NULL
+            AND h.age IS NOT NULL
+            AND h.age >= 0
+            AND h.age < 18
+          )
+        )
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM clients c
+      WHERE c.client_number = :client_id
+        AND c.birthday IS NOT NULL
+        AND c.birthday <= TO_DATE(:ref_date, 'YYYY-MM-DD')
+        AND TRUNC(MONTHS_BETWEEN(TO_DATE(:ref_date, 'YYYY-MM-DD'), c.birthday) / 12) < 18
+    )
+  `, {
+    client_id: Number(clientId),
+    ref_date: refDate
+  });
+
+  return result.rows.length > 0;
+}
+
 const TABLES = [
   'ASSISTANCE_TYPES',
   'RACES',
@@ -559,35 +606,47 @@ router.get('/distributions', requireAuth, requireGroup('Distributor'), async (re
 
 router.get('/distributions/:clientId', requireAuth, requireGroup('Distributor'), async (req, res) => {
   try {
-    const dateStr = req.query.date || new Date().toISOString().split('T')[0];
-    const result = await db.execute(`
-      SELECT
-        i.item_code,
-        i.item,
-        i.sequence,
-        i.shelf,
-        i.item_category_code,
-        ic.item_category,
-        ic.sequence AS category_sequence,
-        CASE
-          WHEN EXISTS (
-            SELECT 1
-            FROM distributions d
-            WHERE d.item_code = i.item_code
-              AND d.client_number = :client_id
-              AND TRUNC(d.distribution_date) = TO_DATE(:dist_date, 'YYYY-MM-DD')
-          ) THEN 1
-          ELSE 0
-        END AS checked
-      FROM items i
-      LEFT JOIN item_category ic ON i.item_category_code = ic.item_category_code
-      WHERE i.available = '1'
-      ORDER BY NVL(ic.sequence, 99999) ASC, LOWER(NVL(ic.item_category, '')) ASC, LOWER(i.item) ASC, i.item ASC
-    `, {
-      client_id: Number(req.params.clientId),
-      dist_date: dateStr
-    });
-    res.json(result.rows);
+    const clientId = Number(req.params.clientId);
+    if (!Number.isFinite(clientId)) {
+      return res.status(400).json({ error: 'Invalid client ID.' });
+    }
+    const dateStr = normalizeDateInput(req.query.date) || new Date().toISOString().split('T')[0];
+    const [result, hasMinorInHousehold] = await Promise.all([
+      db.execute(`
+        SELECT
+          i.item_code,
+          i.item,
+          i.sequence,
+          i.shelf,
+          i.item_category_code,
+          ic.item_category,
+          ic.sequence AS category_sequence,
+          CASE
+            WHEN EXISTS (
+              SELECT 1
+              FROM distributions d
+              WHERE d.item_code = i.item_code
+                AND d.client_number = :client_id
+                AND TRUNC(d.distribution_date) = TO_DATE(:dist_date, 'YYYY-MM-DD')
+            ) THEN 1
+            ELSE 0
+          END AS checked
+        FROM items i
+        LEFT JOIN item_category ic ON i.item_category_code = ic.item_category_code
+        WHERE i.available = '1'
+        ORDER BY NVL(ic.sequence, 99999) ASC, LOWER(NVL(ic.item_category, '')) ASC, LOWER(i.item) ASC, i.item ASC
+      `, {
+        client_id: clientId,
+        dist_date: dateStr
+      }),
+      hasHouseholdMemberUnder18(clientId, dateStr)
+    ]);
+
+    const rows = hasMinorInHousehold
+      ? result.rows
+      : result.rows.filter(row => !isMilkFundCategory(row.ITEM_CATEGORY));
+
+    res.json(rows);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
