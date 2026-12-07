@@ -82,6 +82,11 @@ let allClients = [];
 
 async function loadClients() {
   const res = await fetch('/api/clients');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || 'Failed to load clients.');
+    return;
+  }
   allClients = await res.json();
   renderClients(allClients);
 }
@@ -149,50 +154,74 @@ function openClientModal() {
   document.getElementById('clientForm').reset();
   document.getElementById('c_number').value = '';
   document.getElementById('c_age').value = '';
+  document.getElementById('sensitiveNotice').style.display = 'none';
+  document.querySelectorAll('.sensitive-field').forEach(el => { el.disabled = false; });
+  document.getElementById('c_first').disabled = false;
+  document.getElementById('c_last').disabled = false;
+  document.getElementById('householdSection').style.display = 'block';
   document.getElementById('householdList').innerHTML = '';
-  document.getElementById('deleteClientBtn').style.display = 'none';
+  const deleteBtn = document.getElementById('deleteClientBtn');
+  if (deleteBtn) deleteBtn.style.display = 'none';
   document.getElementById('modalTitle').innerText = 'Add New Client';
   document.getElementById('clientModal').classList.add('open');
 }
 
 async function viewClient(id) {
-  const res = await fetch(`/api/clients/${id}`);
-  const data = await res.json();
-  const c = data.client;
+  try {
+    const res = await fetch(`/api/clients/${id}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      alert(data.error || 'Failed to load client details.');
+      return;
+    }
+    const c = data.client;
+    if (!c) {
+      alert('Client record not found.');
+      return;
+    }
 
-  document.getElementById('modalTitle').innerText = `Client #${c.CLIENT_NUMBER}`;
-  document.getElementById('c_number').value = c.CLIENT_NUMBER;
-  document.getElementById('c_first').value = c.FIRST_NAME || '';
-  document.getElementById('c_last').value = c.LAST_NAME || '';
+    document.getElementById('modalTitle').innerText = `Client #${c.CLIENT_NUMBER}`;
+    document.getElementById('c_number').value = c.CLIENT_NUMBER;
+    document.getElementById('c_first').value = c.FIRST_NAME || '';
+    document.getElementById('c_last').value = c.LAST_NAME || '';
 
-  if (data.sensitiveRedacted) {
-    document.getElementById('sensitiveNotice').style.display = 'block';
-    document.querySelectorAll('.sensitive-field').forEach(el => { el.value = 'REDACTED'; el.disabled = true; });
-    document.getElementById('c_first').disabled = true;
-    document.getElementById('c_last').disabled = true;
-    document.getElementById('householdSection').style.display = 'none';
-  } else {
-    document.getElementById('sensitiveNotice').style.display = 'none';
-    document.getElementById('c_middle').value = c.MIDDLE_NAME || '';
-    const clientBirthday = c.BIRTHDAY_STR || (c.BIRTHDAY ? c.BIRTHDAY.split('T')[0] : '');
-    document.getElementById('c_birthday').value = clientBirthday;
-    const clientAge = (c.CALCULATED_AGE !== null && c.CALCULATED_AGE !== undefined) ? c.CALCULATED_AGE : calculateAge(clientBirthday);
-    document.getElementById('c_age').value = (clientAge !== null && clientAge !== undefined) ? clientAge : '';
-    document.getElementById('c_addr1').value = c.ADDRESS_LINE1 || '';
-    document.getElementById('c_addr2').value = c.ADDRESS_LINE2 || '';
-    document.getElementById('c_city').value = c.CITY || '';
-    document.getElementById('c_state').value = c.STATE || '';
-    document.getElementById('c_zip').value = c.ZIP_CODE || '';
-    document.getElementById('c_county').value = c.COUNTY || '';
-    document.getElementById('c_income').value = c.HOUSEHOLD_INCOME || '';
-    document.getElementById('c_phone').value = c.PHONE_NUMBER || '';
-    document.getElementById('c_email').value = c.EMAIL_ADDRESS || '';
-    document.getElementById('c_photo').value = c.PHOTO_RELEASE_DATE ? c.PHOTO_RELEASE_DATE.split('T')[0] : '';
-    document.getElementById('deleteClientBtn').style.display = 'inline-flex';
-    document.getElementById('householdList').innerHTML = '';
-    (data.household || []).forEach(m => addHouseholdRow(m));
+    if (data.sensitiveRedacted) {
+      document.getElementById('sensitiveNotice').style.display = 'block';
+      document.querySelectorAll('.sensitive-field').forEach(el => { el.value = 'REDACTED'; el.disabled = true; });
+      document.getElementById('c_first').disabled = true;
+      document.getElementById('c_last').disabled = true;
+      document.getElementById('householdSection').style.display = 'none';
+    } else {
+      document.getElementById('sensitiveNotice').style.display = 'none';
+      document.querySelectorAll('.sensitive-field').forEach(el => { el.disabled = false; });
+      document.getElementById('c_first').disabled = false;
+      document.getElementById('c_last').disabled = false;
+      document.getElementById('householdSection').style.display = 'block';
+      document.getElementById('c_middle').value = c.MIDDLE_NAME || '';
+      const clientBirthday = c.BIRTHDAY_STR || (c.BIRTHDAY ? c.BIRTHDAY.split('T')[0] : '');
+      document.getElementById('c_birthday').value = clientBirthday;
+      const clientAge = (c.CALCULATED_AGE !== null && c.CALCULATED_AGE !== undefined) ? c.CALCULATED_AGE : calculateAge(clientBirthday);
+      document.getElementById('c_age').value = (clientAge !== null && clientAge !== undefined) ? clientAge : '';
+      document.getElementById('c_addr1').value = c.ADDRESS_LINE1 || '';
+      document.getElementById('c_addr2').value = c.ADDRESS_LINE2 || '';
+      document.getElementById('c_city').value = c.CITY || '';
+      document.getElementById('c_state').value = c.STATE || '';
+      document.getElementById('c_zip').value = c.ZIP_CODE || '';
+      document.getElementById('c_county').value = c.COUNTY || '';
+      document.getElementById('c_income').value = (c.HOUSEHOLD_INCOME !== null && c.HOUSEHOLD_INCOME !== undefined) ? c.HOUSEHOLD_INCOME : '';
+      document.getElementById('c_phone').value = (c.PHONE_NUMBER !== null && c.PHONE_NUMBER !== undefined) ? c.PHONE_NUMBER : '';
+      document.getElementById('c_email').value = c.EMAIL_ADDRESS || '';
+      document.getElementById('c_photo').value = c.PHOTO_RELEASE_DATE_STR || (c.PHOTO_RELEASE_DATE ? c.PHOTO_RELEASE_DATE.split('T')[0] : '');
+      const deleteBtn = document.getElementById('deleteClientBtn');
+      if (deleteBtn) deleteBtn.style.display = 'inline-flex';
+      document.getElementById('householdList').innerHTML = '';
+      (data.household || []).forEach(m => addHouseholdRow(m));
+    }
+    document.getElementById('clientModal').classList.add('open');
+  } catch (err) {
+    console.error(err);
+    alert('Failed to load client details.');
   }
-  document.getElementById('clientModal').classList.add('open');
 }
 
 function addHouseholdRow(m = {}) {
@@ -282,7 +311,12 @@ async function saveClient(e) {
 async function deleteClient() {
   const id = document.getElementById('c_number').value;
   if (!confirm(`Delete client #${id} and all household members?`)) return;
-  await fetch(`/api/clients/${id}`, { method: 'DELETE' });
+  const res = await fetch(`/api/clients/${id}`, { method: 'DELETE' });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || 'Failed to delete client.');
+    return;
+  }
   closeModal();
   loadClients();
 }

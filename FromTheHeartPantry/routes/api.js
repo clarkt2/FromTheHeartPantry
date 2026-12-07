@@ -30,7 +30,30 @@ function computeAgeFromDateStr(dateStr) {
   return age >= 0 ? age : null;
 }
 
-async function insertHouseholdMembers(conn, clientNum, household, auditUser) {
+let householdClientColPromise = null;
+
+async function getHouseholdClientColumn() {
+  if (!householdClientColPromise) {
+    householdClientColPromise = db.execute(`
+      SELECT column_name
+      FROM user_tab_columns
+      WHERE table_name = 'HOUSEHOLD_MEMBERS'
+        AND column_name IN ('CLIENT_NUMBER', 'CLIIENT_NUMBER')
+    `).then(res => {
+      const cols = res.rows.map(r => r.COLUMN_NAME);
+      if (cols.includes('CLIENT_NUMBER')) return 'CLIENT_NUMBER';
+      if (cols.includes('CLIIENT_NUMBER')) return 'CLIIENT_NUMBER';
+      return 'CLIENT_NUMBER';
+    }).catch(() => {
+      householdClientColPromise = null;
+      return 'CLIIENT_NUMBER';
+    });
+  }
+  return householdClientColPromise;
+}
+
+async function insertHouseholdMembers(conn, clientNum, household, auditUser, hhClientCol) {
+  const clientCol = hhClientCol || await getHouseholdClientColumn();
   for (let i = 0; i < household.length; i++) {
     const m = household[i];
     const birthday = normalizeDateInput(m.BIRTHDAY);
@@ -40,7 +63,7 @@ async function insertHouseholdMembers(conn, clientNum, household, auditUser) {
 
     await conn.execute(`
       INSERT INTO household_members (
-        client_number, sequence, first_name, middle_name, last_name, birthday, age, sex, race_code, veteran, active_military,
+        ${clientCol}, sequence, first_name, middle_name, last_name, birthday, age, sex, race_code, veteran, active_military,
         created_by, created_at, modified_by, modified_at
       ) VALUES (
         :client_number, :sequence, :first_name, :middle_name, :last_name, TO_DATE(:birthday, 'YYYY-MM-DD'), :age, :sex, :race_code, :veteran, :active_military,
@@ -164,67 +187,90 @@ router.get('/db/export/:format', requireAuth, requireGroup('Database_Administrat
 });
 
 router.get('/clients', requireAuth, requireGroup('Client_List', 'Client_List_Administrator', 'Assistance_Provided', 'Distributor'), async (req, res) => {
-  const isAdmin = req.session.user.groups.includes('Client_List_Administrator');
-  const sql = isAdmin
-    ? `SELECT * FROM clients ORDER BY last_name ASC, first_name ASC`
-    : `SELECT client_number, first_name, last_name FROM clients ORDER BY last_name ASC, first_name ASC`;
+  try {
+    const isAdmin = req.session.user.groups.includes('Client_List_Administrator');
+    const sql = isAdmin
+      ? `SELECT * FROM clients ORDER BY last_name ASC, first_name ASC`
+      : `SELECT client_number, first_name, last_name FROM clients ORDER BY last_name ASC, first_name ASC`;
 
-  const result = await db.execute(sql);
-  res.json(result.rows);
+    const result = await db.execute(sql);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('[GET /api/clients Error]', err);
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.get('/clients/:id', requireAuth, requireGroup('Client_List', 'Client_List_Administrator'), async (req, res) => {
-  const isAdmin = req.session.user.groups.includes('Client_List_Administrator');
-  const clientNumber = Number(req.params.id);
+  try {
+    const isAdmin = req.session.user.groups.includes('Client_List_Administrator');
+    const clientNumber = Number(req.params.id);
 
-  if (!isAdmin) {
-    const basic = await db.execute(
-      `SELECT client_number, first_name, last_name FROM clients WHERE client_number = :id`,
-      { id: clientNumber }
-    );
-    return res.json({
-      client: basic.rows[0],
-      household: [],
-      sensitiveRedacted: true
+    if (!isAdmin) {
+      const basic = await db.execute(
+        `SELECT client_number, first_name, last_name FROM clients WHERE client_number = :id`,
+        { id: clientNumber }
+      );
+      if (!basic.rows[0]) {
+        return res.status(404).json({ error: 'Client not found.' });
+      }
+      return res.json({
+        client: basic.rows[0],
+        household: [],
+        sensitiveRedacted: true
+      });
+    }
+
+    const hhClientCol = await getHouseholdClientColumn();
+    const clientRes = await db.execute(`
+      SELECT
+        c.*,
+        TO_CHAR(c.birthday, 'YYYY-MM-DD') AS birthday_str,
+        TO_CHAR(c.photo_release_date, 'YYYY-MM-DD') AS photo_release_date_str,
+        CASE
+          WHEN c.birthday IS NOT NULL AND c.birthday <= TRUNC(SYSDATE) THEN TRUNC(MONTHS_BETWEEN(TRUNC(SYSDATE), c.birthday) / 12)
+          ELSE NULL
+        END AS calculated_age
+      FROM clients c
+      WHERE c.client_number = :id
+    `, { id: clientNumber });
+
+    if (!clientRes.rows[0]) {
+      return res.status(404).json({ error: 'Client not found.' });
+    }
+
+    const hhClientAlias = hhClientCol === 'CLIENT_NUMBER' ? '' : `h.${hhClientCol} AS client_number,`;
+    const hhRes = await db.execute(`
+      SELECT
+        h.*,
+        ${hhClientAlias}
+        TO_CHAR(h.birthday, 'YYYY-MM-DD') AS birthday_str,
+        CASE
+          WHEN h.birthday IS NOT NULL AND h.birthday <= TRUNC(SYSDATE) THEN TRUNC(MONTHS_BETWEEN(TRUNC(SYSDATE), h.birthday) / 12)
+          ELSE h.age
+        END AS calculated_age,
+        r.race
+      FROM household_members h
+      LEFT JOIN races r ON h.race_code = r.race_code
+      WHERE h.${hhClientCol} = :id
+      ORDER BY h.sequence
+    `, { id: clientNumber });
+
+    res.json({
+      client: clientRes.rows[0],
+      household: hhRes.rows,
+      sensitiveRedacted: false
     });
+  } catch (err) {
+    console.error('[GET /api/clients/:id Error]', err);
+    res.status(500).json({ error: err.message });
   }
-
-  const clientRes = await db.execute(`
-    SELECT
-      c.*,
-      TO_CHAR(c.birthday, 'YYYY-MM-DD') AS birthday_str,
-      CASE
-        WHEN c.birthday IS NOT NULL AND c.birthday <= TRUNC(SYSDATE) THEN TRUNC(MONTHS_BETWEEN(TRUNC(SYSDATE), c.birthday) / 12)
-        ELSE NULL
-      END AS calculated_age
-    FROM clients c
-    WHERE c.client_number = :id
-  `, { id: clientNumber });
-  const hhRes = await db.execute(`
-    SELECT
-      h.*,
-      TO_CHAR(h.birthday, 'YYYY-MM-DD') AS birthday_str,
-      CASE
-        WHEN h.birthday IS NOT NULL AND h.birthday <= TRUNC(SYSDATE) THEN TRUNC(MONTHS_BETWEEN(TRUNC(SYSDATE), h.birthday) / 12)
-        ELSE h.age
-      END AS calculated_age,
-      r.race
-    FROM household_members h
-    LEFT JOIN races r ON h.race_code = r.race_code
-    WHERE h.client_number = :id
-    ORDER BY h.sequence
-  `, { id: clientNumber });
-
-  res.json({
-    client: clientRes.rows[0],
-    household: hhRes.rows,
-    sensitiveRedacted: false
-  });
 });
 
 router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), async (req, res) => {
   const { client, household = [] } = req.body;
   const auditUser = getAuditUser(req);
+  const hhClientCol = await getHouseholdClientColumn();
   const conn = await db.getConnection();
   try {
     let clientNum = client.CLIENT_NUMBER;
@@ -232,6 +278,11 @@ router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), 
       const maxRes = await conn.execute(`SELECT NVL(MAX(client_number), 1000) + 1 AS next_id FROM clients`);
       clientNum = maxRes.rows[0].NEXT_ID;
     }
+
+    const phoneDigits = client.PHONE_NUMBER ? String(client.PHONE_NUMBER).replace(/\D/g, '') : '';
+    const incomeVal = (client.HOUSEHOLD_INCOME !== undefined && client.HOUSEHOLD_INCOME !== null && client.HOUSEHOLD_INCOME !== '')
+      ? Number(client.HOUSEHOLD_INCOME)
+      : null;
 
     await conn.execute(`
       INSERT INTO clients (
@@ -256,20 +307,21 @@ router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), 
       state: client.STATE || null,
       zip_code: client.ZIP_CODE || null,
       county: client.COUNTY || null,
-      household_income: client.HOUSEHOLD_INCOME ? Number(client.HOUSEHOLD_INCOME) : null,
-      phone_number: client.PHONE_NUMBER ? Number(String(client.PHONE_NUMBER).replace(/\D/g, '')) : null,
+      household_income: Number.isFinite(incomeVal) ? incomeVal : null,
+      phone_number: phoneDigits ? Number(phoneDigits) : null,
       email_address: client.EMAIL_ADDRESS || null,
-      photo_release_date: client.PHOTO_RELEASE_DATE || null,
+      photo_release_date: normalizeDateInput(client.PHOTO_RELEASE_DATE),
       created_by: auditUser,
       modified_by: auditUser
     });
 
-    await insertHouseholdMembers(conn, clientNum, household, auditUser);
+    await insertHouseholdMembers(conn, clientNum, household, auditUser, hhClientCol);
 
     await conn.commit();
     res.json({ success: true, client_number: clientNum });
   } catch (err) {
-    await conn.rollback();
+    try { await conn.rollback(); } catch (_) {}
+    console.error('[POST /api/clients Error]', err);
     res.status(500).json({ error: err.message });
   } finally {
     await conn.close();
@@ -280,8 +332,14 @@ router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'
   const clientNum = Number(req.params.id);
   const { client, household = [] } = req.body;
   const auditUser = getAuditUser(req);
+  const hhClientCol = await getHouseholdClientColumn();
   const conn = await db.getConnection();
   try {
+    const phoneDigits = client.PHONE_NUMBER ? String(client.PHONE_NUMBER).replace(/\D/g, '') : '';
+    const incomeVal = (client.HOUSEHOLD_INCOME !== undefined && client.HOUSEHOLD_INCOME !== null && client.HOUSEHOLD_INCOME !== '')
+      ? Number(client.HOUSEHOLD_INCOME)
+      : null;
+
     await conn.execute(`
       UPDATE clients SET
         first_name = :first_name,
@@ -313,21 +371,22 @@ router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'
       state: client.STATE || null,
       zip_code: client.ZIP_CODE || null,
       county: client.COUNTY || null,
-      household_income: client.HOUSEHOLD_INCOME ? Number(client.HOUSEHOLD_INCOME) : null,
-      phone_number: client.PHONE_NUMBER ? Number(String(client.PHONE_NUMBER).replace(/\D/g, '')) : null,
+      household_income: Number.isFinite(incomeVal) ? incomeVal : null,
+      phone_number: phoneDigits ? Number(phoneDigits) : null,
       email_address: client.EMAIL_ADDRESS || null,
-      photo_release_date: client.PHOTO_RELEASE_DATE || null,
+      photo_release_date: normalizeDateInput(client.PHOTO_RELEASE_DATE),
       modified_by: auditUser
     });
 
-    await conn.execute(`DELETE FROM household_members WHERE client_number = :id`, { id: clientNum });
+    await conn.execute(`DELETE FROM household_members WHERE ${hhClientCol} = :id`, { id: clientNum });
 
-    await insertHouseholdMembers(conn, clientNum, household, auditUser);
+    await insertHouseholdMembers(conn, clientNum, household, auditUser, hhClientCol);
 
     await conn.commit();
     res.json({ success: true });
   } catch (err) {
-    await conn.rollback();
+    try { await conn.rollback(); } catch (_) {}
+    console.error('[PUT /api/clients/:id Error]', err);
     res.status(500).json({ error: err.message });
   } finally {
     await conn.close();
@@ -335,8 +394,16 @@ router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'
 });
 
 router.delete('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'), async (req, res) => {
-  await db.execute(`DELETE FROM clients WHERE client_number = :id`, { id: Number(req.params.id) });
-  res.json({ success: true });
+  try {
+    await db.execute(`DELETE FROM clients WHERE client_number = :id`, { id: Number(req.params.id) });
+    res.json({ success: true });
+  } catch (err) {
+    if (err.errorNum === 2292) {
+      return res.status(409).json({ error: 'Cannot delete this client because distribution records exist for them.' });
+    }
+    console.error('[DELETE /api/clients/:id Error]', err);
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.get('/assistance/:clientId', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
