@@ -44,6 +44,7 @@ const TABLES = [
   'RACES',
   'CLIENTS',
   'HOUSEHOLD_MEMBERS',
+  'ITEM_CATEGORY',
   'ITEMS',
   'ASSISTANCE_PROVIDED',
   'DISTRIBUTIONS'
@@ -423,11 +424,15 @@ router.get('/distributions', requireAuth, requireGroup('Distributor'), async (re
         TO_CHAR(d.distribution_date, 'YYYY-MM-DD') AS distribution_date,
         i.item,
         i.sequence,
-        i.shelf
+        i.shelf,
+        i.item_category_code,
+        ic.item_category,
+        ic.sequence AS category_sequence
       FROM distributions d
       JOIN items i ON d.item_code = i.item_code
+      LEFT JOIN item_category ic ON i.item_category_code = ic.item_category_code
       WHERE TRUNC(d.distribution_date) = TO_DATE(:dist_date, 'YYYY-MM-DD')
-      ORDER BY d.client_number ASC, i.sequence ASC, i.item ASC
+      ORDER BY d.client_number ASC, NVL(ic.sequence, 99999) ASC, LOWER(NVL(ic.item_category, '')) ASC, LOWER(i.item) ASC, i.item ASC
     `, {
       dist_date: dateStr
     });
@@ -446,6 +451,9 @@ router.get('/distributions/:clientId', requireAuth, requireGroup('Distributor'),
         i.item,
         i.sequence,
         i.shelf,
+        i.item_category_code,
+        ic.item_category,
+        ic.sequence AS category_sequence,
         CASE
           WHEN EXISTS (
             SELECT 1
@@ -457,8 +465,9 @@ router.get('/distributions/:clientId', requireAuth, requireGroup('Distributor'),
           ELSE 0
         END AS checked
       FROM items i
+      LEFT JOIN item_category ic ON i.item_category_code = ic.item_category_code
       WHERE i.available = '1'
-      ORDER BY i.sequence ASC, i.item ASC
+      ORDER BY NVL(ic.sequence, 99999) ASC, LOWER(NVL(ic.item_category, '')) ASC, LOWER(i.item) ASC, i.item ASC
     `, {
       client_id: Number(req.params.clientId),
       dist_date: dateStr
@@ -508,60 +517,200 @@ router.post('/distributions/toggle', requireAuth, requireGroup('Distributor'), a
   res.json({ success: true });
 });
 
+router.get('/item-categories', requireAuth, requireGroup('Items'), async (req, res) => {
+  try {
+    const result = await db.execute(`
+      SELECT item_category_code, item_category, sequence
+      FROM item_category
+      ORDER BY sequence ASC, LOWER(item_category) ASC, item_category_code ASC
+    `);
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/item-categories', requireAuth, requireGroup('Items'), async (req, res) => {
+  try {
+    const { item_category_code, item_category, sequence } = req.body;
+    const categoryName = String(item_category || '').trim();
+    if (!categoryName) {
+      return res.status(400).json({ error: 'Category name is required.' });
+    }
+    const seqNum = Number(sequence);
+    if (!Number.isFinite(seqNum)) {
+      return res.status(400).json({ error: 'Sequence must be a valid number.' });
+    }
+
+    const auditUser = getAuditUser(req);
+    let code = item_category_code;
+    if (!code) {
+      const maxRes = await db.execute(`SELECT NVL(MAX(item_category_code), 0) + 10 AS next_code FROM item_category`);
+      code = maxRes.rows[0].NEXT_CODE;
+    }
+
+    await db.execute(`
+      INSERT INTO item_category (
+        item_category_code, item_category, sequence,
+        created_by, created_at, modified_by, modified_at
+      )
+      VALUES (
+        :item_category_code, :item_category, :sequence,
+        :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
+      )
+    `, {
+      item_category_code: Number(code),
+      item_category: categoryName,
+      sequence: seqNum,
+      created_by: auditUser,
+      modified_by: auditUser
+    });
+    res.json({ success: true, item_category_code: Number(code) });
+  } catch (err) {
+    if (err.errorNum === 1) {
+      return res.status(409).json({ error: 'An item category with that name or code already exists.' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/item-categories/:code', requireAuth, requireGroup('Items'), async (req, res) => {
+  try {
+    const { item_category, sequence } = req.body;
+    const categoryName = String(item_category || '').trim();
+    if (!categoryName) {
+      return res.status(400).json({ error: 'Category name is required.' });
+    }
+    const seqNum = Number(sequence);
+    if (!Number.isFinite(seqNum)) {
+      return res.status(400).json({ error: 'Sequence must be a valid number.' });
+    }
+
+    const result = await db.execute(`
+      UPDATE item_category
+      SET item_category = :item_category,
+          sequence = :sequence,
+          modified_by = :modified_by,
+          modified_at = SYSTIMESTAMP
+      WHERE item_category_code = :code
+    `, {
+      code: Number(req.params.code),
+      item_category: categoryName,
+      sequence: seqNum,
+      modified_by: getAuditUser(req)
+    });
+    if (result.rowsAffected === 0) {
+      return res.status(404).json({ error: 'Item category not found.' });
+    }
+    res.json({ success: true });
+  } catch (err) {
+    if (err.errorNum === 1) {
+      return res.status(409).json({ error: 'An item category with that name already exists.' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/item-categories/:code', requireAuth, requireGroup('Items'), async (req, res) => {
+  try {
+    const result = await db.execute(
+      `DELETE FROM item_category WHERE item_category_code = :code`,
+      { code: Number(req.params.code) }
+    );
+    if (result.rowsAffected === 0) {
+      return res.status(404).json({ error: 'Item category not found.' });
+    }
+    res.json({ success: true });
+  } catch (err) {
+    if (err.errorNum === 2292) {
+      return res.status(409).json({ error: 'Cannot delete this category because one or more items are assigned to it.' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/items', requireAuth, requireGroup('Items'), async (req, res) => {
-  const result = await db.execute(`SELECT item_code, item, sequence, shelf, available FROM items ORDER BY sequence ASC, item_code ASC`);
-  res.json(result.rows);
+  try {
+    const result = await db.execute(`
+      SELECT
+        i.item_code,
+        i.item,
+        i.sequence,
+        i.shelf,
+        i.available,
+        i.item_category_code,
+        ic.item_category,
+        ic.sequence AS category_sequence
+      FROM items i
+      LEFT JOIN item_category ic ON i.item_category_code = ic.item_category_code
+      ORDER BY i.sequence ASC, i.item_code ASC
+    `);
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.post('/items', requireAuth, requireGroup('Items'), async (req, res) => {
-  const { item_code, item, sequence, shelf, available } = req.body;
-  const auditUser = getAuditUser(req);
-  let code = item_code;
-  if (!code) {
-    const maxRes = await db.execute(`SELECT NVL(MAX(item_code), 0) + 10 AS next_code FROM items`);
-    code = maxRes.rows[0].NEXT_CODE;
+  try {
+    const { item_code, item, sequence, shelf, available, item_category_code } = req.body;
+    const auditUser = getAuditUser(req);
+    let code = item_code;
+    if (!code) {
+      const maxRes = await db.execute(`SELECT NVL(MAX(item_code), 0) + 10 AS next_code FROM items`);
+      code = maxRes.rows[0].NEXT_CODE;
+    }
+    await db.execute(`
+      INSERT INTO items (
+        item_code, item, sequence, shelf, available, item_category_code,
+        created_by, created_at, modified_by, modified_at
+      )
+      VALUES (
+        :item_code, :item, :sequence, :shelf, :available, :item_category_code,
+        :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
+      )
+    `, {
+      item_code: Number(code),
+      item,
+      sequence: Number(sequence || 0),
+      shelf: Number(shelf || 0),
+      available: available ? '1' : '0',
+      item_category_code: item_category_code ? Number(item_category_code) : 10,
+      created_by: auditUser,
+      modified_by: auditUser
+    });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-  await db.execute(`
-    INSERT INTO items (
-      item_code, item, sequence, shelf, available,
-      created_by, created_at, modified_by, modified_at
-    )
-    VALUES (
-      :item_code, :item, :sequence, :shelf, :available,
-      :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
-    )
-  `, {
-    item_code: Number(code),
-    item,
-    sequence: Number(sequence || 0),
-    shelf: Number(shelf || 0),
-    available: available ? '1' : '0',
-    created_by: auditUser,
-    modified_by: auditUser
-  });
-  res.json({ success: true });
 });
 
 router.put('/items/:code', requireAuth, requireGroup('Items'), async (req, res) => {
-  const { item, sequence, shelf, available } = req.body;
-  await db.execute(`
-    UPDATE items
-    SET item = :item,
-        sequence = :sequence,
-        shelf = :shelf,
-        available = :available,
-        modified_by = :modified_by,
-        modified_at = SYSTIMESTAMP
-    WHERE item_code = :code
-  `, {
-    code: Number(req.params.code),
-    item,
-    sequence: Number(sequence),
-    shelf: Number(shelf),
-    available: available ? '1' : '0',
-    modified_by: getAuditUser(req)
-  });
-  res.json({ success: true });
+  try {
+    const { item, sequence, shelf, available, item_category_code } = req.body;
+    await db.execute(`
+      UPDATE items
+      SET item = :item,
+          sequence = :sequence,
+          shelf = :shelf,
+          available = :available,
+          item_category_code = NVL(:item_category_code, item_category_code),
+          modified_by = :modified_by,
+          modified_at = SYSTIMESTAMP
+      WHERE item_code = :code
+    `, {
+      code: Number(req.params.code),
+      item,
+      sequence: Number(sequence),
+      shelf: Number(shelf),
+      available: available ? '1' : '0',
+      item_category_code: item_category_code ? Number(item_category_code) : null,
+      modified_by: getAuditUser(req)
+    });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.delete('/items/:code', requireAuth, requireGroup('Items'), async (req, res) => {

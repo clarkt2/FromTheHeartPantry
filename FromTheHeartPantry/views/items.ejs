@@ -1,11 +1,15 @@
 <%- include('partials/header') %>
-<h1>Pantry Items</h1>
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+  <h1 style="margin:0;">Pantry Items</h1>
+  <a href="/item-categories" class="btn btn-outline">Manage Categories</a>
+</div>
 
 <form onsubmit="addItem(event)" style="background:#fff; padding:18px; border-radius:12px; border:1px solid #cbd5e1; margin-bottom:20px;">
   <div class="form-grid">
-    <div><label>Item Name</label><input type="text" id="newItemName" required></div>
-    <div><label>Sequence</label><input type="number" id="newItemSeq" required></div>
-    <div><label>Shelf (Odd=Left, Even=Right)</label><input type="number" id="newItemShelf" required></div>
+    <div><label for="newItemName">Item Name</label><input type="text" id="newItemName" required></div>
+    <div><label for="newItemCategory">Category</label><select id="newItemCategory" required></select></div>
+    <div><label for="newItemSeq">Sequence</label><input type="number" id="newItemSeq" required></div>
+    <div><label for="newItemShelf">Shelf (Odd=Left, Even=Right)</label><input type="number" id="newItemShelf" required></div>
     <div style="display:flex; align-items:flex-end;">
       <button type="submit" class="btn btn-primary" style="width:100%;">+ Add Item</button>
     </div>
@@ -18,9 +22,10 @@
       <tr>
         <th onclick="sortTable('itemsTable', 0, true)">Code</th>
         <th onclick="sortTable('itemsTable', 1)">Item</th>
-        <th onclick="sortTable('itemsTable', 2, true)">Sequence</th>
-        <th onclick="sortTable('itemsTable', 3, true)">Shelf</th>
-        <th onclick="sortTable('itemsTable', 4)">Available</th>
+        <th onclick="sortTable('itemsTable', 2)">Category</th>
+        <th onclick="sortTable('itemsTable', 3, true)">Sequence</th>
+        <th onclick="sortTable('itemsTable', 4, true)">Shelf</th>
+        <th onclick="sortTable('itemsTable', 5, true)">Available</th>
         <th>Actions</th>
       </tr>
     </thead>
@@ -30,13 +35,41 @@
 
 <script src="/js/app.js"></script>
 <script>
+let itemCategories = [];
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildCategoryOptions(selectedCode) {
+  return itemCategories.map(c => {
+    const selected = Number(c.ITEM_CATEGORY_CODE) === Number(selectedCode) ? 'selected' : '';
+    return `<option value="${c.ITEM_CATEGORY_CODE}" ${selected}>${escapeHtml(c.ITEM_CATEGORY)}</option>`;
+  }).join('');
+}
+
 async function loadItems() {
-  const res = await fetch('/api/items');
-  const items = await res.json();
+  const [catRes, itemsRes] = await Promise.all([
+    fetch('/api/item-categories'),
+    fetch('/api/items')
+  ]);
+  itemCategories = catRes.ok ? await catRes.json() : [];
+  const items = itemsRes.ok ? await itemsRes.json() : [];
+
+  const newCatSelect = document.getElementById('newItemCategory');
+  const prevCat = newCatSelect.value;
+  newCatSelect.innerHTML = buildCategoryOptions(prevCat || itemCategories[0]?.ITEM_CATEGORY_CODE);
+
   document.getElementById('itemsBody').innerHTML = items.map(i => `
     <tr id="item-row-${i.ITEM_CODE}">
       <td>${i.ITEM_CODE}</td>
-      <td><input type="text" value="${i.ITEM}" class="ed-name"></td>
+      <td><input type="text" value="${escapeHtml(i.ITEM)}" class="ed-name" style="min-width:180px;"></td>
+      <td><select class="ed-category" style="min-width:150px;">${buildCategoryOptions(i.ITEM_CATEGORY_CODE)}</select></td>
       <td><input type="number" value="${i.SEQUENCE}" class="ed-seq" style="width:110px;"></td>
       <td><input type="number" value="${i.SHELF}" class="ed-shelf" style="width:110px;"></td>
       <td><input type="checkbox" class="tablet-check ed-avail" ${i.AVAILABLE === '1' ? 'checked' : ''}></td>
@@ -50,38 +83,55 @@ async function loadItems() {
 
 async function addItem(e) {
   e.preventDefault();
-  await fetch('/api/items', {
+  const res = await fetch('/api/items', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       item: document.getElementById('newItemName').value,
+      item_category_code: document.getElementById('newItemCategory').value,
       sequence: document.getElementById('newItemSeq').value,
       shelf: document.getElementById('newItemShelf').value,
       available: true
     })
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || 'Failed to add item.');
+    return;
+  }
   e.target.reset();
   loadItems();
 }
 
 async function saveItem(code) {
   const row = document.getElementById(`item-row-${code}`);
-  await fetch(`/api/items/${code}`, {
+  const res = await fetch(`/api/items/${code}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       item: row.querySelector('.ed-name').value,
+      item_category_code: row.querySelector('.ed-category').value,
       sequence: row.querySelector('.ed-seq').value,
       shelf: row.querySelector('.ed-shelf').value,
       available: row.querySelector('.ed-avail').checked
     })
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || 'Failed to update item.');
+    return;
+  }
   alert('Item updated.');
 }
 
 async function deleteItem(code) {
   if (!confirm(`Delete item #${code}?`)) return;
-  await fetch(`/api/items/${code}`, { method: 'DELETE' });
+  const res = await fetch(`/api/items/${code}`, { method: 'DELETE' });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || 'Failed to delete item.');
+    return;
+  }
   loadItems();
 }
 loadItems();

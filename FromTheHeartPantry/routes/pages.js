@@ -56,6 +56,10 @@ router.get('/items', requireAuth, requireGroup('Items'), async (req, res) => {
   res.render('items', { user: req.session.user });
 });
 
+router.get('/item-categories', requireAuth, requireGroup('Items'), async (req, res) => {
+  res.render('item-categories', { user: req.session.user });
+});
+
 router.get('/reports', requireAuth, requireGroup('Reports'), async (req, res) => {
   const result = await db.execute(`
     SELECT
