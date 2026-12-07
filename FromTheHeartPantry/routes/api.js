@@ -11,15 +11,39 @@ function getAuditUser(req) {
   return req.session?.user?.username || req.session?.user?.displayName || null;
 }
 
+function normalizeDateInput(val) {
+  if (!val) return null;
+  const datePart = String(val).trim().split('T')[0];
+  return /^\d{4}-\d{2}-\d{2}$/.test(datePart) ? datePart : null;
+}
+
+function computeAgeFromDateStr(dateStr) {
+  const normalized = normalizeDateInput(dateStr);
+  if (!normalized) return null;
+  const [year, month, day] = normalized.split('-').map(Number);
+  const today = new Date();
+  let age = today.getFullYear() - year;
+  const mDiff = (today.getMonth() + 1) - month;
+  if (mDiff < 0 || (mDiff === 0 && today.getDate() < day)) {
+    age--;
+  }
+  return age >= 0 ? age : null;
+}
+
 async function insertHouseholdMembers(conn, clientNum, household, auditUser) {
   for (let i = 0; i < household.length; i++) {
     const m = household[i];
+    const birthday = normalizeDateInput(m.BIRTHDAY);
+    const calculatedAge = computeAgeFromDateStr(birthday);
+    const fallbackAge = (m.AGE !== undefined && m.AGE !== null && m.AGE !== '') ? Number(m.AGE) : null;
+    const age = calculatedAge !== null ? calculatedAge : (Number.isFinite(fallbackAge) ? fallbackAge : null);
+
     await conn.execute(`
       INSERT INTO household_members (
-        client_number, sequence, first_name, middle_name, last_name, age, sex, race_code, veteran, active_military,
+        client_number, sequence, first_name, middle_name, last_name, birthday, age, sex, race_code, veteran, active_military,
         created_by, created_at, modified_by, modified_at
       ) VALUES (
-        :client_number, :sequence, :first_name, :middle_name, :last_name, :age, :sex, :race_code, :veteran, :active_military,
+        :client_number, :sequence, :first_name, :middle_name, :last_name, TO_DATE(:birthday, 'YYYY-MM-DD'), :age, :sex, :race_code, :veteran, :active_military,
         :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
       )
     `, {
@@ -28,7 +52,8 @@ async function insertHouseholdMembers(conn, clientNum, household, auditUser) {
       first_name: m.FIRST_NAME || null,
       middle_name: m.MIDDLE_NAME || null,
       last_name: m.LAST_NAME || null,
-      age: m.AGE ? Number(m.AGE) : null,
+      birthday,
+      age,
       sex: m.SEX || null,
       race_code: Number(m.RACE_CODE || 10),
       veteran: m.VETERAN || 'N',
@@ -164,11 +189,31 @@ router.get('/clients/:id', requireAuth, requireGroup('Client_List', 'Client_List
     });
   }
 
-  const clientRes = await db.execute(`SELECT * FROM clients WHERE client_number = :id`, { id: clientNumber });
-  const hhRes = await db.execute(
-    `SELECT h.*, r.race FROM household_members h LEFT JOIN races r ON h.race_code = r.race_code WHERE h.client_number = :id ORDER BY h.sequence`,
-    { id: clientNumber }
-  );
+  const clientRes = await db.execute(`
+    SELECT
+      c.*,
+      TO_CHAR(c.birthday, 'YYYY-MM-DD') AS birthday_str,
+      CASE
+        WHEN c.birthday IS NOT NULL AND c.birthday <= TRUNC(SYSDATE) THEN TRUNC(MONTHS_BETWEEN(TRUNC(SYSDATE), c.birthday) / 12)
+        ELSE NULL
+      END AS calculated_age
+    FROM clients c
+    WHERE c.client_number = :id
+  `, { id: clientNumber });
+  const hhRes = await db.execute(`
+    SELECT
+      h.*,
+      TO_CHAR(h.birthday, 'YYYY-MM-DD') AS birthday_str,
+      CASE
+        WHEN h.birthday IS NOT NULL AND h.birthday <= TRUNC(SYSDATE) THEN TRUNC(MONTHS_BETWEEN(TRUNC(SYSDATE), h.birthday) / 12)
+        ELSE h.age
+      END AS calculated_age,
+      r.race
+    FROM household_members h
+    LEFT JOIN races r ON h.race_code = r.race_code
+    WHERE h.client_number = :id
+    ORDER BY h.sequence
+  `, { id: clientNumber });
 
   res.json({
     client: clientRes.rows[0],
@@ -190,11 +235,11 @@ router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), 
 
     await conn.execute(`
       INSERT INTO clients (
-        client_number, first_name, middle_name, last_name, address_line1, address_line2,
+        client_number, first_name, middle_name, last_name, birthday, address_line1, address_line2,
         city, state, zip_code, county, household_income, phone_number, email_address, photo_release_date,
         created_by, created_at, modified_by, modified_at
       ) VALUES (
-        :client_number, :first_name, :middle_name, :last_name, :address_line1, :address_line2,
+        :client_number, :first_name, :middle_name, :last_name, TO_DATE(:birthday, 'YYYY-MM-DD'), :address_line1, :address_line2,
         :city, :state, :zip_code, :county, :household_income, :phone_number, :email_address,
         TO_DATE(:photo_release_date, 'YYYY-MM-DD'),
         :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
@@ -204,6 +249,7 @@ router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), 
       first_name: client.FIRST_NAME || null,
       middle_name: client.MIDDLE_NAME || null,
       last_name: client.LAST_NAME || null,
+      birthday: normalizeDateInput(client.BIRTHDAY),
       address_line1: client.ADDRESS_LINE1 || null,
       address_line2: client.ADDRESS_LINE2 || null,
       city: client.CITY || null,
@@ -241,6 +287,7 @@ router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'
         first_name = :first_name,
         middle_name = :middle_name,
         last_name = :last_name,
+        birthday = TO_DATE(:birthday, 'YYYY-MM-DD'),
         address_line1 = :address_line1,
         address_line2 = :address_line2,
         city = :city,
@@ -259,6 +306,7 @@ router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'
       first_name: client.FIRST_NAME || null,
       middle_name: client.MIDDLE_NAME || null,
       last_name: client.LAST_NAME || null,
+      birthday: normalizeDateInput(client.BIRTHDAY),
       address_line1: client.ADDRESS_LINE1 || null,
       address_line2: client.ADDRESS_LINE2 || null,
       city: client.CITY || null,

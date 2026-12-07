@@ -42,6 +42,8 @@
         <div><label>First Name</label><input type="text" id="c_first" required></div>
         <div><label>Middle Name</label><input type="text" id="c_middle" class="sensitive-field"></div>
         <div><label>Last Name</label><input type="text" id="c_last" required></div>
+        <div><label>Birthdate</label><input type="date" id="c_birthday" class="sensitive-field" onchange="updateClientAge()" oninput="updateClientAge()"></div>
+        <div><label>Age</label><input type="number" id="c_age" class="sensitive-field" readonly tabindex="-1" placeholder="Calculated" style="background:#f1f5f9; color:#475569; cursor:not-allowed;"></div>
         <div><label>Address Line 1</label><input type="text" id="c_addr1" class="sensitive-field"></div>
         <div><label>Address Line 2</label><input type="text" id="c_addr2" class="sensitive-field"></div>
         <div><label>City</label><input type="text" id="c_city" class="sensitive-field"></div>
@@ -105,9 +107,48 @@ function filterClients() {
   ));
 }
 
+function escapeAttr(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function calculateAge(birthdayStr) {
+  if (!birthdayStr) return '';
+  const parts = String(birthdayStr).trim().split('T')[0].split('-');
+  if (parts.length !== 3) return '';
+  const year = parseInt(parts[0], 10);
+  const month = parseInt(parts[1], 10) - 1;
+  const day = parseInt(parts[2], 10);
+  if (Number.isNaN(year) || Number.isNaN(month) || Number.isNaN(day)) return '';
+  const today = new Date();
+  let age = today.getFullYear() - year;
+  const mDiff = today.getMonth() - month;
+  if (mDiff < 0 || (mDiff === 0 && today.getDate() < day)) {
+    age--;
+  }
+  return age >= 0 ? age : '';
+}
+
+function updateClientAge() {
+  const birthday = document.getElementById('c_birthday').value;
+  document.getElementById('c_age').value = calculateAge(birthday);
+}
+
+function updateHouseholdAge(birthdayInput) {
+  const row = birthdayInput.closest('.hh-row');
+  if (!row) return;
+  const ageInput = row.querySelector('.hh-age');
+  if (!ageInput) return;
+  ageInput.value = calculateAge(birthdayInput.value);
+}
+
 function openClientModal() {
   document.getElementById('clientForm').reset();
   document.getElementById('c_number').value = '';
+  document.getElementById('c_age').value = '';
   document.getElementById('householdList').innerHTML = '';
   document.getElementById('deleteClientBtn').style.display = 'none';
   document.getElementById('modalTitle').innerText = 'Add New Client';
@@ -133,6 +174,10 @@ async function viewClient(id) {
   } else {
     document.getElementById('sensitiveNotice').style.display = 'none';
     document.getElementById('c_middle').value = c.MIDDLE_NAME || '';
+    const clientBirthday = c.BIRTHDAY_STR || (c.BIRTHDAY ? c.BIRTHDAY.split('T')[0] : '');
+    document.getElementById('c_birthday').value = clientBirthday;
+    const clientAge = (c.CALCULATED_AGE !== null && c.CALCULATED_AGE !== undefined) ? c.CALCULATED_AGE : calculateAge(clientBirthday);
+    document.getElementById('c_age').value = (clientAge !== null && clientAge !== undefined) ? clientAge : '';
     document.getElementById('c_addr1').value = c.ADDRESS_LINE1 || '';
     document.getElementById('c_addr2').value = c.ADDRESS_LINE2 || '';
     document.getElementById('c_city').value = c.CITY || '';
@@ -152,31 +197,38 @@ async function viewClient(id) {
 
 function addHouseholdRow(m = {}) {
   const raceOptions = RACES.map(r =>
-    `<option value="${r.RACE_CODE}" ${m.RACE_CODE == r.RACE_CODE ? 'selected' : ''}>${r.RACE}</option>`
+    `<option value="${r.RACE_CODE}" ${m.RACE_CODE == r.RACE_CODE ? 'selected' : ''}>${escapeAttr(r.RACE)}</option>`
   ).join('');
+  const birthdayVal = m.BIRTHDAY_STR || (m.BIRTHDAY ? m.BIRTHDAY.split('T')[0] : '');
+  const rawAge = (m.CALCULATED_AGE !== null && m.CALCULATED_AGE !== undefined)
+    ? m.CALCULATED_AGE
+    : (birthdayVal ? calculateAge(birthdayVal) : m.AGE);
+  const ageVal = (rawAge !== null && rawAge !== undefined) ? rawAge : '';
+
   const div = document.createElement('div');
   div.className = 'hh-row';
   div.style.cssText = 'border:1px solid #cbd5e1; padding:12px; border-radius:10px; margin-top:10px; background:#f8fafc;';
   div.innerHTML = `
     <div class="form-grid">
-      <input type="text" placeholder="First Name" class="hh-first" value="${m.FIRST_NAME || ''}">
-      <input type="text" placeholder="Middle" class="hh-middle" value="${m.MIDDLE_NAME || ''}">
-      <input type="text" placeholder="Last Name" class="hh-last" value="${m.LAST_NAME || ''}">
-      <input type="number" placeholder="Age" class="hh-age" value="${m.AGE || ''}">
-      <select class="hh-sex">
+      <div><label>First Name</label><input type="text" placeholder="First Name" class="hh-first" value="${escapeAttr(m.FIRST_NAME)}"></div>
+      <div><label>Middle Name</label><input type="text" placeholder="Middle" class="hh-middle" value="${escapeAttr(m.MIDDLE_NAME)}"></div>
+      <div><label>Last Name</label><input type="text" placeholder="Last Name" class="hh-last" value="${escapeAttr(m.LAST_NAME)}"></div>
+      <div><label>Birthdate</label><input type="date" class="hh-birthday" value="${escapeAttr(birthdayVal)}" onchange="updateHouseholdAge(this)" oninput="updateHouseholdAge(this)"></div>
+      <div><label>Age</label><input type="number" placeholder="Calculated" class="hh-age" value="${escapeAttr(ageVal)}" readonly tabindex="-1" style="background:#f1f5f9; color:#475569; cursor:not-allowed;"></div>
+      <div><label>Sex</label><select class="hh-sex">
         <option value="M" ${m.SEX === 'M' ? 'selected' : ''}>Male (M)</option>
         <option value="F" ${m.SEX === 'F' ? 'selected' : ''}>Female (F)</option>
-      </select>
-      <select class="hh-race">${raceOptions}</select>
-      <select class="hh-vet">
+      </select></div>
+      <div><label>Race</label><select class="hh-race">${raceOptions}</select></div>
+      <div><label>Veteran</label><select class="hh-vet">
         <option value="N" ${m.VETERAN !== 'Y' ? 'selected' : ''}>Veteran: No</option>
         <option value="Y" ${m.VETERAN === 'Y' ? 'selected' : ''}>Veteran: Yes</option>
-      </select>
-      <select class="hh-mil">
+      </select></div>
+      <div><label>Active Military</label><select class="hh-mil">
         <option value="N" ${m.ACTIVE_MILITARY !== 'Y' ? 'selected' : ''}>Active Military: No</option>
         <option value="Y" ${m.ACTIVE_MILITARY === 'Y' ? 'selected' : ''}>Active Military: Yes</option>
-      </select>
-      <button type="button" class="btn btn-danger" onclick="this.closest('.hh-row').remove()">Remove</button>
+      </select></div>
+      <div style="display:flex; align-items:flex-end;"><button type="button" class="btn btn-danger" style="width:100%;" onclick="this.closest('.hh-row').remove()">Remove</button></div>
     </div>
   `;
   document.getElementById('householdList').appendChild(div);
@@ -189,6 +241,7 @@ async function saveClient(e) {
     FIRST_NAME: document.getElementById('c_first').value,
     MIDDLE_NAME: document.getElementById('c_middle').value,
     LAST_NAME: document.getElementById('c_last').value,
+    BIRTHDAY: document.getElementById('c_birthday').value,
     ADDRESS_LINE1: document.getElementById('c_addr1').value,
     ADDRESS_LINE2: document.getElementById('c_addr2').value,
     CITY: document.getElementById('c_city').value,
@@ -204,6 +257,7 @@ async function saveClient(e) {
     FIRST_NAME: row.querySelector('.hh-first').value,
     MIDDLE_NAME: row.querySelector('.hh-middle').value,
     LAST_NAME: row.querySelector('.hh-last').value,
+    BIRTHDAY: row.querySelector('.hh-birthday').value,
     AGE: row.querySelector('.hh-age').value,
     SEX: row.querySelector('.hh-sex').value,
     RACE_CODE: row.querySelector('.hh-race').value,
@@ -211,11 +265,16 @@ async function saveClient(e) {
     ACTIVE_MILITARY: row.querySelector('.hh-mil').value
   }));
 
-  await fetch(id ? `/api/clients/${id}` : '/api/clients', {
+  const res = await fetch(id ? `/api/clients/${id}` : '/api/clients', {
     method: id ? 'PUT' : 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ client, household })
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || 'Failed to save client record.');
+    return;
+  }
   closeModal();
   loadClients();
 }
