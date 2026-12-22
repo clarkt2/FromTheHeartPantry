@@ -13,46 +13,87 @@ jobs:
     steps:
       - name: Determine Target Environment
         id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
-            echo "env=development" >> $GITHUB_OUTPUT
-            echo "pm2_app=pantry-dev" >> $GITHUB_OUTPUT
-            echo "deploy_dir=/opt/pantry/dev" >> $GITHUB_OUTPUT
-          elif [[ "${{ github.event_name }}" == "release" ]]; then
-            TAG="${{ github.event.release.tag_name }}"
-            if [[ "$TAG" == *"beta"* ]]; then
-              echo "env=test" >> $GITHUB_OUTPUT
-              echo "pm2_app=pantry-test" >> $GITHUB_OUTPUT
-              echo "deploy_dir=/opt/pantry/test" >> $GITHUB_OUTPUT
+          if [[ "$EVENT_NAME" == "push" && "$REF_NAME" == "refs/heads/main" ]]; then
+            echo "env=development" >> "$GITHUB_OUTPUT"
+            echo "short_env=dev" >> "$GITHUB_OUTPUT"
+            echo "pm2_app=pantry-dev" >> "$GITHUB_OUTPUT"
+            echo "deploy_dir=/opt/pantry/dev" >> "$GITHUB_OUTPUT"
+          elif [[ "$EVENT_NAME" == "release" ]]; then
+            if [[ "$RELEASE_TAG" == *"beta"* ]]; then
+              echo "env=test" >> "$GITHUB_OUTPUT"
+              echo "short_env=test" >> "$GITHUB_OUTPUT"
+              echo "pm2_app=pantry-test" >> "$GITHUB_OUTPUT"
+              echo "deploy_dir=/opt/pantry/test" >> "$GITHUB_OUTPUT"
             else
-              echo "env=production" >> $GITHUB_OUTPUT
-              echo "pm2_app=pantry-prod" >> $GITHUB_OUTPUT
-              echo "deploy_dir=/opt/pantry/prod" >> $GITHUB_OUTPUT
+              echo "env=production" >> "$GITHUB_OUTPUT"
+              echo "short_env=prod" >> "$GITHUB_OUTPUT"
+              echo "pm2_app=pantry-prod" >> "$GITHUB_OUTPUT"
+              echo "deploy_dir=/opt/pantry/prod" >> "$GITHUB_OUTPUT"
             fi
           fi
-
-      - name: Checkout Repository
-        uses: actions/checkout@v4
 
       - name: Deploy to Host via SSH
         if: steps.target.outputs.env != ''
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          TARGET_ENV: ${{ steps.target.outputs.env }}
+          SHORT_ENV: ${{ steps.target.outputs.short_env }}
+          PM2_APP: ${{ steps.target.outputs.pm2_app }}
+          DEPLOY_DIR: ${{ steps.target.outputs.deploy_dir }}
+          EVENT_NAME: ${{ github.event_name }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
+          envs: TARGET_ENV,SHORT_ENV,PM2_APP,DEPLOY_DIR,EVENT_NAME,TAG_NAME
           script: |
-            mkdir -p ${{ steps.target.outputs.deploy_dir }}
-            cd ${{ steps.target.outputs.deploy_dir }}
+            set -euo pipefail
+
+            APP_DIR="${DEPLOY_DIR}/FromTheHeartPantry"
+            ENV_FILE="/opt/pantry/shared/env/${SHORT_ENV}.env"
+
+            mkdir -p "$DEPLOY_DIR"
+            cd "$DEPLOY_DIR"
+
             if [ ! -d ".git" ]; then
               git clone https://github.com/clarkt2/FromTheHeartPantry.git .
             fi
-            git fetch --all --tags
-            if [ "${{ github.event_name }}" == "release" ]; then
-              git checkout tags/${{ github.event.release.tag_name }}
+
+            git fetch --all --tags --prune
+
+            if [ "$EVENT_NAME" = "release" ]; then
+              git checkout --force "tags/${TAG_NAME}"
             else
-              git checkout main && git pull origin main
+              git checkout main
+              git pull --ff-only origin main
             fi
+
+            if [ ! -d "$APP_DIR" ]; then
+              echo "Error: Application directory not found: $APP_DIR" >&2
+              exit 1
+            fi
+
+            cd "$APP_DIR"
+
+            if [ -f "$ENV_FILE" ]; then
+              ln -sf "$ENV_FILE" .env
+            elif [ ! -f ".env" ]; then
+              echo "Error: Environment file not found at $ENV_FILE or $APP_DIR/.env" >&2
+              exit 1
+            fi
+
             npm ci --omit=dev
-            pm2 restart ${{ steps.target.outputs.pm2_app }} || NODE_ENV=${{ steps.target.outputs.env }} pm2 start server.js --name ${{ steps.target.outputs.pm2_app }}
+
+            if pm2 describe "$PM2_APP" >/dev/null 2>&1; then
+              NODE_ENV="$TARGET_ENV" pm2 restart "$PM2_APP" --update-env
+            else
+              NODE_ENV="$TARGET_ENV" pm2 start server.js --cwd "$APP_DIR" --name "$PM2_APP"
+            fi
+
             pm2 save

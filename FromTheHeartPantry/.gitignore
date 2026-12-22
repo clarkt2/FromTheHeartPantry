@@ -1,9 +1,7 @@
-<<<<<<< HEAD
 node_modules/
 .env
 wallet/*
 !wallet/.gitkeep
-=======
 # Logs
 logs
 *.log
@@ -153,4 +151,7 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
->>>>>>> b6e2cfe8a49a50a598b2f9e1427ccd83a102a87c
+
+# Private
+*.ppk
+keys/*
