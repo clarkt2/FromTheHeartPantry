@@ -5,6 +5,7 @@ const PDFDocument = require('pdfkit');
 const oracledb = require('oracledb');
 const db = require('../services/db');
 const config = require('../config/environments');
+const idcsService = require('../services/idcs');
 const { requireAuth, requireGroup } = require('../middleware/auth');
 
 function getAuditUser(req) {
@@ -953,6 +954,105 @@ router.get('/reports/export/:format', requireAuth, requireGroup('Reports'), asyn
   }
 
   res.status(400).json({ error: 'Invalid report format' });
+});
+
+function sendIdcsError(res, err, logLabel, fallback) {
+  const status = err?.response?.status;
+  const httpStatus = (status >= 400 && status < 600) ? status : 500;
+  console.error(`[${logLabel} Error]`, err?.response?.data || err?.message || err);
+  res.status(httpStatus).json({ error: idcsService.extractIdcsError(err, fallback) });
+}
+
+router.get('/users/groups', requireAuth, requireGroup('Manage_User'), async (req, res) => {
+  try {
+    const groups = await idcsService.listManagedGroups();
+    res.json(groups);
+  } catch (err) {
+    sendIdcsError(res, err, 'GET /api/users/groups', 'Failed to load IDCS groups.');
+  }
+});
+
+router.get('/users', requireAuth, requireGroup('Manage_User'), async (req, res) => {
+  try {
+    const users = await idcsService.listUsers();
+    res.json(users);
+  } catch (err) {
+    sendIdcsError(res, err, 'GET /api/users', 'Failed to load IDCS users.');
+  }
+});
+
+router.get('/users/:id', requireAuth, requireGroup('Manage_User'), async (req, res) => {
+  try {
+    const user = await idcsService.getUserById(req.params.id);
+    if (!user) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    res.json(user);
+  } catch (err) {
+    sendIdcsError(res, err, 'GET /api/users/:id', 'Failed to load IDCS user.');
+  }
+});
+
+router.post('/users', requireAuth, requireGroup('Manage_User'), async (req, res) => {
+  try {
+    const { userName, givenName, familyName, displayName, email, password, active, groupIds } = req.body || {};
+    if (!String(userName || '').trim()) {
+      return res.status(400).json({ error: 'Username is required.' });
+    }
+    if (!String(email || '').trim()) {
+      return res.status(400).json({ error: 'Email address is required.' });
+    }
+    const created = await idcsService.createUser({
+      userName,
+      givenName,
+      familyName,
+      displayName,
+      email,
+      password: password || undefined,
+      active: active !== false,
+      groupIds: Array.isArray(groupIds) ? groupIds : []
+    });
+    res.status(201).json(created);
+  } catch (err) {
+    sendIdcsError(res, err, 'POST /api/users', 'Failed to create IDCS user.');
+  }
+});
+
+router.put('/users/:id', requireAuth, requireGroup('Manage_User'), async (req, res) => {
+  try {
+    const { userName, givenName, familyName, displayName, email, password, active, groupIds } = req.body || {};
+    if (userName !== undefined && !String(userName).trim()) {
+      return res.status(400).json({ error: 'Username cannot be empty.' });
+    }
+    if (email !== undefined && !String(email).trim()) {
+      return res.status(400).json({ error: 'Email address cannot be empty.' });
+    }
+    const updated = await idcsService.updateUser(req.params.id, {
+      userName,
+      givenName,
+      familyName,
+      displayName,
+      email,
+      password: password ? String(password) : undefined,
+      active: active !== undefined ? Boolean(active) : undefined,
+      groupIds: Array.isArray(groupIds) ? groupIds : undefined
+    });
+    res.json(updated);
+  } catch (err) {
+    sendIdcsError(res, err, 'PUT /api/users/:id', 'Failed to update IDCS user.');
+  }
+});
+
+router.delete('/users/:id', requireAuth, requireGroup('Manage_User'), async (req, res) => {
+  try {
+    if (req.session.user?.id && String(req.session.user.id) === String(req.params.id)) {
+      return res.status(400).json({ error: 'You cannot delete your own active user account.' });
+    }
+    await idcsService.deleteUser(req.params.id);
+    res.json({ success: true });
+  } catch (err) {
+    sendIdcsError(res, err, 'DELETE /api/users/:id', 'Failed to delete IDCS user.');
+  }
 });
 
 module.exports = router;

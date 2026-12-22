@@ -1,0 +1,376 @@
+<%- include('partials/header') %>
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <h1>User Management</h1>
+  <button class="btn btn-primary" onclick="openUserModal()">+ Add New User</button>
+</div>
+
+<div id="userStatusMsg" style="display:none; padding:12px 16px; border-radius:10px; margin-top:12px; font-weight:500;"></div>
+
+<input type="text" id="userSearch" placeholder="Filter by username, name, email, or group..." onkeyup="filterUsers()" style="margin-top:12px;">
+
+<div class="table-wrap">
+  <table id="usersTable">
+    <thead>
+      <tr>
+        <th onclick="sortTable('usersTable', 0)">Username</th>
+        <th onclick="sortTable('usersTable', 1)">Display Name</th>
+        <th onclick="sortTable('usersTable', 2)">Email</th>
+        <th onclick="sortTable('usersTable', 3)">Status</th>
+        <th onclick="sortTable('usersTable', 4)">Groups</th>
+      </tr>
+    </thead>
+    <tbody id="usersBody">
+      <tr><td colspan="5" style="text-align:center; color:#64748b;">Loading users from Oracle IDCS...</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div id="userModal" class="modal-backdrop">
+  <div class="modal-card">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2 id="userModalTitle" style="margin:0;">User Details</h2>
+      <button type="button" class="btn btn-outline" onclick="closeUserModal()">Close</button>
+    </div>
+    <hr>
+
+    <div id="userModalError" style="display:none; background:#fee2e2; color:#991b1b; padding:12px 14px; border-radius:10px; margin-bottom:14px;"></div>
+
+    <form id="userForm" onsubmit="saveUser(event)">
+      <input type="hidden" id="u_id">
+      <div class="form-grid">
+        <div>
+          <label for="u_username">Username *</label>
+          <input type="text" id="u_username" required autocomplete="off">
+        </div>
+        <div>
+          <label for="u_email">Email *</label>
+          <input type="email" id="u_email" required autocomplete="off">
+        </div>
+        <div>
+          <label for="u_given">First Name</label>
+          <input type="text" id="u_given" autocomplete="off">
+        </div>
+        <div>
+          <label for="u_family">Last Name</label>
+          <input type="text" id="u_family" autocomplete="off">
+        </div>
+        <div>
+          <label for="u_display">Display Name</label>
+          <input type="text" id="u_display" placeholder="Auto-generated if blank" autocomplete="off">
+        </div>
+        <div>
+          <label for="u_password" id="u_password_label">Password</label>
+          <input type="password" id="u_password" placeholder="Optional" autocomplete="new-password">
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; padding-top:22px;">
+          <input type="checkbox" id="u_active" class="tablet-check" checked>
+          <label for="u_active" style="font-weight:600; cursor:pointer;">Active Account</label>
+        </div>
+      </div>
+
+      <div style="margin-top:24px;">
+        <h3 style="margin:0 0 8px 0;">Group Membership</h3>
+        <p style="margin:0 0 12px 0; color:#475569; font-size:15px;">
+          Select the application groups this user belongs to in Oracle IDCS.
+        </p>
+        <div id="userGroupsList" class="form-grid"></div>
+        <div id="otherGroupsWrap" style="display:none; margin-top:12px; padding:12px; background:#f1f5f9; border-radius:10px; font-size:14px; color:#475569;">
+          <strong>Other IDCS Groups (read-only):</strong> <span id="otherGroupsText"></span>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-top:24px;">
+        <button type="button" id="deleteUserBtn" class="btn btn-danger" onclick="deleteUser()">Delete User</button>
+        <div style="display:flex; gap:10px; margin-left:auto;">
+          <button type="button" class="btn btn-outline" onclick="closeUserModal()">Cancel</button>
+          <button type="submit" id="saveUserBtn" class="btn btn-success">Save User</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+const CURRENT_USER_ID = <%- JSON.stringify(user.id || '') %>;
+let allUsers = [];
+let managedGroups = [];
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function showStatus(text, isError = false) {
+  const el = document.getElementById('userStatusMsg');
+  el.textContent = text;
+  el.style.display = 'block';
+  el.style.background = isError ? '#fee2e2' : '#dcfce7';
+  el.style.color = isError ? '#991b1b' : '#166534';
+}
+
+function clearStatus() {
+  const el = document.getElementById('userStatusMsg');
+  el.style.display = 'none';
+  el.textContent = '';
+}
+
+function showModalError(text) {
+  const el = document.getElementById('userModalError');
+  el.textContent = text;
+  el.style.display = 'block';
+}
+
+function clearModalError() {
+  const el = document.getElementById('userModalError');
+  el.style.display = 'none';
+  el.textContent = '';
+}
+
+async function initUsers() {
+  clearStatus();
+  const [groupsRes, usersRes] = await Promise.all([
+    fetch('/api/users/groups'),
+    fetch('/api/users')
+  ]);
+
+  if (!groupsRes.ok) {
+    const err = await groupsRes.json().catch(() => ({}));
+    showStatus(err.error || 'Failed to load IDCS groups.', true);
+  } else {
+    managedGroups = await groupsRes.json();
+  }
+
+  if (!usersRes.ok) {
+    const err = await usersRes.json().catch(() => ({}));
+    showStatus(err.error || 'Failed to load IDCS users.', true);
+    document.getElementById('usersBody').innerHTML =
+      `<tr><td colspan="5" style="text-align:center; color:#991b1b;">Unable to load users from Oracle IDCS.</td></tr>`;
+    return;
+  }
+
+  allUsers = await usersRes.json();
+  filterUsers();
+}
+
+async function reloadUsers() {
+  const res = await fetch('/api/users');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    showStatus(err.error || 'Failed to refresh IDCS users.', true);
+    return;
+  }
+  allUsers = await res.json();
+  filterUsers();
+}
+
+function renderUsers(list) {
+  const tbody = document.getElementById('usersBody');
+  if (!Array.isArray(list) || list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#64748b;">No users found.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = list.map(u => {
+    const statusStyle = u.active
+      ? 'background:#dcfce7; color:#166534;'
+      : 'background:#fee2e2; color:#991b1b;';
+    const statusText = u.active ? 'Active' : 'Inactive';
+    const groupBadges = (u.groups || []).length > 0
+      ? u.groups.map(g => `<span style="display:inline-block; background:#dbeafe; color:#1e40af; padding:3px 8px; border-radius:999px; font-size:13px; font-weight:600; margin:2px 4px 2px 0;">${escapeHtml(g.display)}</span>`).join('')
+      : '<span style="color:#94a3b8; font-size:14px;">None</span>';
+
+    return `
+      <tr class="tappable-row" data-user-id="${escapeHtml(u.id)}" onclick="editUser(this.dataset.userId)">
+        <td><strong>${escapeHtml(u.userName)}</strong></td>
+        <td>${escapeHtml(u.displayName)}</td>
+        <td>${escapeHtml(u.email)}</td>
+        <td><span style="display:inline-block; padding:4px 10px; border-radius:999px; font-size:14px; font-weight:600; ${statusStyle}">${statusText}</span></td>
+        <td>${groupBadges}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function filterUsers() {
+  const q = document.getElementById('userSearch').value.trim().toLowerCase();
+  if (!q) {
+    renderUsers(allUsers);
+    return;
+  }
+  renderUsers(allUsers.filter(u => {
+    const groupText = (u.groups || []).map(g => g.display).join(' ').toLowerCase();
+    return (
+      String(u.userName || '').toLowerCase().includes(q) ||
+      String(u.displayName || '').toLowerCase().includes(q) ||
+      String(u.email || '').toLowerCase().includes(q) ||
+      groupText.includes(q)
+    );
+  }));
+}
+
+function renderGroupCheckboxes(selectedIds = []) {
+  const container = document.getElementById('userGroupsList');
+  if (!managedGroups || managedGroups.length === 0) {
+    container.innerHTML = '<div style="color:#64748b; font-size:15px;">No application groups were found in Oracle IDCS.</div>';
+    return;
+  }
+
+  const selectedSet = new Set(selectedIds);
+  container.innerHTML = managedGroups.map(g => {
+    const checked = selectedSet.has(g.id) ? 'checked' : '';
+    const desc = g.description ? `<div style="font-size:13px; color:#64748b;">${escapeHtml(g.description)}</div>` : '';
+    return `
+      <label style="display:flex; align-items:center; gap:10px; padding:12px; border:2px solid #cbd5e1; border-radius:10px; background:#f8fafc; cursor:pointer;">
+        <input type="checkbox" class="tablet-check u-group-check" value="${escapeHtml(g.id)}" ${checked}>
+        <span>
+          <strong>${escapeHtml(g.displayName)}</strong>
+          ${desc}
+        </span>
+      </label>
+    `;
+  }).join('');
+}
+
+function openUserModal() {
+  clearModalError();
+  document.getElementById('userForm').reset();
+  document.getElementById('u_id').value = '';
+  document.getElementById('u_active').checked = true;
+  document.getElementById('u_password_label').textContent = 'Password (optional)';
+  document.getElementById('u_password').placeholder = 'Leave blank to let IDCS invite user';
+  document.getElementById('userModalTitle').textContent = 'Add New User';
+  document.getElementById('deleteUserBtn').style.display = 'none';
+  document.getElementById('otherGroupsWrap').style.display = 'none';
+  renderGroupCheckboxes([]);
+  document.getElementById('userModal').classList.add('open');
+}
+
+async function editUser(userId) {
+  clearModalError();
+  try {
+    const res = await fetch(`/api/users/${encodeURIComponent(userId)}`);
+    const u = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showStatus(u.error || 'Failed to load user details.', true);
+      return;
+    }
+
+    document.getElementById('u_id').value = u.id;
+    document.getElementById('u_username').value = u.userName || '';
+    document.getElementById('u_email').value = u.email || '';
+    document.getElementById('u_given').value = u.givenName || '';
+    document.getElementById('u_family').value = u.familyName || '';
+    document.getElementById('u_display').value = u.displayName || '';
+    document.getElementById('u_password').value = '';
+    document.getElementById('u_password_label').textContent = 'Reset Password (optional)';
+    document.getElementById('u_password').placeholder = 'Leave blank to keep current password';
+    document.getElementById('u_active').checked = u.active !== false;
+    document.getElementById('userModalTitle').textContent = `Edit User: ${u.userName}`;
+
+    const isSelf = String(u.id) === String(CURRENT_USER_ID);
+    const deleteBtn = document.getElementById('deleteUserBtn');
+    deleteBtn.style.display = 'inline-flex';
+    deleteBtn.disabled = isSelf;
+    deleteBtn.title = isSelf ? 'You cannot delete your own active account.' : '';
+
+    const selectedGroupIds = (u.groups || []).map(g => g.id);
+    renderGroupCheckboxes(selectedGroupIds);
+
+    const otherGroups = u.otherGroups || [];
+    const otherWrap = document.getElementById('otherGroupsWrap');
+    if (otherGroups.length > 0) {
+      document.getElementById('otherGroupsText').textContent = otherGroups.map(g => g.display).join(', ');
+      otherWrap.style.display = 'block';
+    } else {
+      otherWrap.style.display = 'none';
+    }
+
+    document.getElementById('userModal').classList.add('open');
+  } catch (err) {
+    console.error(err);
+    showStatus('Failed to load user details.', true);
+  }
+}
+
+async function saveUser(e) {
+  e.preventDefault();
+  clearModalError();
+  const id = document.getElementById('u_id').value;
+  const saveBtn = document.getElementById('saveUserBtn');
+  saveBtn.disabled = true;
+
+  const groupIds = Array.from(document.querySelectorAll('.u-group-check:checked')).map(cb => cb.value);
+  const payload = {
+    userName: document.getElementById('u_username').value.trim(),
+    email: document.getElementById('u_email').value.trim(),
+    givenName: document.getElementById('u_given').value.trim(),
+    familyName: document.getElementById('u_family').value.trim(),
+    displayName: document.getElementById('u_display').value.trim(),
+    active: document.getElementById('u_active').checked,
+    groupIds
+  };
+  const password = document.getElementById('u_password').value;
+  if (password) {
+    payload.password = password;
+  }
+
+  try {
+    const res = await fetch(id ? `/api/users/${encodeURIComponent(id)}` : '/api/users', {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showModalError(data.error || 'Failed to save user.');
+      return;
+    }
+    closeUserModal();
+    showStatus(id ? `User "${payload.userName}" updated.` : `User "${payload.userName}" created.`);
+    await reloadUsers();
+  } catch (err) {
+    console.error(err);
+    showModalError('Network error while saving user.');
+  } finally {
+    saveBtn.disabled = false;
+  }
+}
+
+async function deleteUser() {
+  const id = document.getElementById('u_id').value;
+  const username = document.getElementById('u_username').value;
+  if (!id) return;
+  if (String(id) === String(CURRENT_USER_ID)) {
+    showModalError('You cannot delete your own active user account.');
+    return;
+  }
+  if (!confirm(`Delete user "${username}" from Oracle IDCS?`)) return;
+
+  try {
+    const res = await fetch(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showModalError(data.error || 'Failed to delete user.');
+      return;
+    }
+    closeUserModal();
+    showStatus(`User "${username}" deleted.`);
+    await reloadUsers();
+  } catch (err) {
+    console.error(err);
+    showModalError('Network error while deleting user.');
+  }
+}
+
+function closeUserModal() {
+  document.getElementById('userModal').classList.remove('open');
+}
+
+initUsers();
+</script>
+</main></body></html>
