@@ -81,4 +81,8 @@ router.get('/reports', requireAuth, requireGroup('Reports'), async (req, res) =>
   });
 });
 
+router.get('/users', requireAuth, requireGroup('Manage_User'), (req, res) => {
+  res.render('users', { user: req.session.user });
+});
+
 module.exports = router;

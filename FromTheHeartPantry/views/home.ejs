@@ -46,6 +46,13 @@
     </a>
   <% } %>
 
+  <% if (user.groups.includes('Manage_User')) { %>
+    <a href="/users" class="menu-card">
+      <h2>User Management</h2>
+      <p>Create, edit, delete Oracle IDCS users and manage group membership.</p>
+    </a>
+  <% } %>
+
   <% if (user.groups.includes('Database_Administrator')) { %>
     <a href="/database-status" class="menu-card">
       <h2>Database Status</h2>
