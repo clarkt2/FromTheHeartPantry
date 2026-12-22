@@ -1,11 +1,11 @@
 Context:
 Generate a node.js application that accesses an Oracle database in the Oracle cloud using Oracle identity management for authentication and authorization.
 
-The application is to be able to run in three environments. These are development, test, and production. Each environment should have its own 
+The application is to be able to run in three environments. These are development, test, and production. Each environment should have its own
 port on localhost which will be referenced by different subdomains. Each environment will use the same Oracle database. The development environment will
 use the FOODPANTYDEV schema. The test environment will use the FOODPANTYTEST schema. The production environment will use the FOODPANTRYPROD schema.
 
-This application optimized for tablets with a touch screen interface. 
+This application optimized for tablets with a touch screen interface.
 
 Database:
 The database connection is "jdbc:oracle:thin:@(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1522)(host=adb.us-ashburn-1.oraclecloud.com))(connect_data=(service_name=g71b358f875b102_fromtheheart_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))"
@@ -14,16 +14,15 @@ Authentication:
 The domain URL: https://idcs-c238a193eec2496487a7d765b2736a2e.identity.oraclecloud.com:443
 The regional URL: https://idcs-c238a193eec2496487a7d765b2736a2e.us-ashburn-idcs-5.identity.us-ashburn-1.oci.oraclecloud.com:443
 
-Database: 
+Database:
 There are three schema accounts.
-Schema: FOODPANTYDEV Password: 1zlVM5jHgu0KAo7Z
-Schema: FOODPANTYTEST Password: zvSMLOnO41z1BjY4
-Schema: FOODPANTRYPROD Password: vRR4me7QMxK4576n
-
+Schema: FOODPANTYDEV Password: <password>
+Schema: FOODPANTYTEST Password: <password>
+Schema: FOODPANTRYPROD Password: <password>
 Each schema was created with the following SQL.
 
 
-DROP VIEW client_distributions CASCADE CONSTRAINTS 
+DROP VIEW client_distributions CASCADE CONSTRAINTS
 ;
 
 DROP TABLE assistance_provided CASCADE CONSTRAINTS;
@@ -332,7 +331,7 @@ INSERT INTO races VALUES ( 95,
 
 ALTER TABLE races ADD CONSTRAINT races_pk PRIMARY KEY ( race_code );
 
---  ERROR: FK name length exceeds maximum allowed length(30) 
+--  ERROR: FK name length exceeds maximum allowed length(30)
 ALTER TABLE assistance_provided
     ADD CONSTRAINT assistance_provided_assistance_types_fk
         FOREIGN KEY ( assistance_code )
@@ -378,7 +377,7 @@ FROM
     distributions
     LEFT OUTER JOIN items ON ( distributions.item_code = items.item_code )
 WHERE
-    items.available = '1' 
+    items.available = '1'
 ;
 
 
@@ -405,30 +404,30 @@ Items
 Pages:
 
 logon: Displayed when the user has not been authenticated. Requests a username and password and validates them against the Oracle Identity Management.
-	If authentication fails, an error mesage appears and you are returned to the logon screen. If authenticatiion succeeds, group membership is remembered 
+	If authentication fails, an error mesage appears and you are returned to the logon screen. If authenticatiion succeeds, group membership is remembered
 	and you are sent to the home screen.
-	
+
 home: User must be authenticated to see this page. Displayed after authentication. This screen has a main menu of actions that the user is authorized for.
 
-database status: User must be authenticated and a member of the Database_Administrator group. Displays the amount of space used/remaining in the DATA 
+database status: User must be authenticated and a member of the Database_Administrator group. Displays the amount of space used/remaining in the DATA
 	tablespace. There are also options to download the data from all tables in CSV, Excel, and Oracle DMP formats.
 
-client list: User must be authenticated and a member of Client_List or Client_List_Administrator to view this screen. This screen shows a list of clients from the clients table. 
-	The default sort is alpabetical. Allow sorting by any column. If a client is selected, a window opens with the full details of the client. A member of 
+client list: User must be authenticated and a member of Client_List or Client_List_Administrator to view this screen. This screen shows a list of clients from the clients table.
+	The default sort is alpabetical. Allow sorting by any column. If a client is selected, a window opens with the full details of the client. A member of
 	the Client_List_Administrator group also has the option to add, delete, or edit users. The household members are edited as part of the cliient record. All client data except client_number, first_name, and last_name is
 	considered sensitive.
-	
-assistance provided: User must be authenticated and a member of Assistance_Provided. This screen allows a client to be selected by name or number from a 
+
+assistance provided: User must be authenticated and a member of Assistance_Provided. This screen allows a client to be selected by name or number from a
 	client list. The list can be sorted by any column. Once selected, a list of assistance provided for the client is displayed. This list can be sorted by
 	any column. This user can add, edit, or delete assistance provided records for the user.
-	
-distributions: 	User must be authenticated and a member of Distributor. This screen allows a client to be selected by name or number from a 
-	client list. The list can be sorted by any column. Once selected, a list of items available is displayed. The list can be sorted by any column. A 
+
+distributions: 	User must be authenticated and a member of Distributor. This screen allows a client to be selected by name or number from a
+	client list. The list can be sorted by any column. Once selected, a list of items available is displayed. The list can be sorted by any column. A
 	checkbox is provided for each item. When checked a record is created in the distributions table for the client and the distribution date. When unchecked,
 	the record is deleted.
-	
+
 items: User must be authenticated and a member of Items. This screen presents a list of items with a checkbox for available. Items can be sorted by any column.
 	All fields except item_code are editiable. Items can be added and deleted.
-	
+
 reports: User must be authenticated and a member of Reports. A report of the items distributed to clients in the last four weeks downloadable in PDF and Excel
 	format.
