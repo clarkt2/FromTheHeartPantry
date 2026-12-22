@@ -154,3 +154,7 @@ vite.config.ts.timestamp-*
 
 .key
 .pub
+
+.ppk
+keys/
+Keys/
