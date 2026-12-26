@@ -11,6 +11,7 @@ const pageRoutes = require('./routes/pages');
 const apiRoutes = require('./routes/api');
 
 const app = express();
+app.set('trust proxy', 1);
 
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json());

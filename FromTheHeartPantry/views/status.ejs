@@ -234,7 +234,10 @@
 
     async function pollStatus() {
       try {
-        const res = await fetch('/api/status-screen/state', { cache: 'no-store' });
+        const res = await fetch('/api/status-screen/state', {
+          cache: 'no-store',
+          credentials: 'same-origin'
+        });
         if (!res.ok) return;
         const data = await res.json();
 

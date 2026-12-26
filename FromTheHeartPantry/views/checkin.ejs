@@ -306,9 +306,15 @@ async function authorizeScreen(e) {
   try {
     const res = await fetch('/api/status-screen/authorize', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pairing_code, screen_label })
     });
+    if (res.status === 401) {
+      showPairingMsg('Your session has expired. Redirecting to sign in...', true);
+      setTimeout(() => { window.location.href = '/logon'; }, 1200);
+      return;
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       showPairingMsg(data.error || 'Failed to authorize status screen.', true);
