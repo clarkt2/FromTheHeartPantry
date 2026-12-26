@@ -1,4 +1,4 @@
-name: Multi-Environment OCI Deployment
+﻿name: Multi-Environment OCI Deployment
 
 on:
   push:
@@ -86,6 +86,11 @@ jobs:
             elif [ ! -f ".env" ]; then
               echo "Error: Environment file not found at $ENV_FILE or $APP_DIR/.env" >&2
               exit 1
+            fi
+
+            # Stop the app before npm ci so it never crashes with MODULE_NOT_FOUND mid-install
+            if pm2 describe "$PM2_APP" >/dev/null 2>&1; then
+              pm2 stop "$PM2_APP"
             fi
 
             npm ci --omit=dev
