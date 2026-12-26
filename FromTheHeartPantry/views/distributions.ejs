@@ -13,10 +13,11 @@
     <table id="distClientTable">
       <thead>
         <tr>
-          <th onclick="sortTable('distClientTable', 0, true)">Client #</th>
-          <th onclick="sortTable('distClientTable', 1)">Last Name</th>
-          <th onclick="sortTable('distClientTable', 2)">First Name</th>
-          <th onclick="sortTable('distClientTable', 3, true)">Items Distributed</th>
+          <th onclick="sortTable('distClientTable', 0, true)">Place in Line</th>
+          <th onclick="sortTable('distClientTable', 1, true)">Client #</th>
+          <th onclick="sortTable('distClientTable', 2)">Last Name</th>
+          <th onclick="sortTable('distClientTable', 3)">First Name</th>
+          <th onclick="sortTable('distClientTable', 4, true)">Items Distributed</th>
         </tr>
       </thead>
       <tbody id="distClientRows"></tbody>
@@ -27,7 +28,10 @@
 <div id="distChecklistSection" style="display:none;">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
     <h2 id="distClientHeader"></h2>
-    <button class="btn btn-outline" onclick="switchClient()">Change Client</button>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <button class="btn btn-success" onclick="finishDistribution()">Done (Finish Distribution)</button>
+      <button class="btn btn-outline" onclick="switchClient()">Change Client</button>
+    </div>
   </div>
 
   <div id="distItemsContainer"></div>
@@ -38,6 +42,7 @@
 let distClients = [];
 let dateDistributions = [];
 let distCountsByClient = {};
+let queueByClient = {};
 let currentDistClient = null;
 
 async function initDist() {
@@ -50,7 +55,8 @@ async function initDist() {
 
   const [clientsRes] = await Promise.all([
     fetch('/api/clients'),
-    fetchDistributions()
+    fetchDistributions(),
+    fetchQueue()
   ]);
   if (clientsRes.ok) {
     distClients = await clientsRes.json();
@@ -65,6 +71,20 @@ async function initDist() {
     } else {
       openChecklist(Number(paramClient), '');
     }
+  }
+}
+
+async function fetchQueue() {
+  const date = document.getElementById('distDate').value;
+  queueByClient = {};
+  const res = await fetch(`/api/queue?date=${encodeURIComponent(date)}`);
+  if (!res.ok) return;
+  const state = await res.json();
+  for (const w of state.waiting || []) {
+    queueByClient[Number(w.CLIENT_NUMBER)] = { status: 'WAITING', queueNumber: Number(w.QUEUE_NUMBER) };
+  }
+  for (const s of state.nowServing || []) {
+    queueByClient[Number(s.CLIENT_NUMBER)] = { status: 'SERVING', queueNumber: Number(s.QUEUE_NUMBER) };
   }
 }
 
@@ -85,7 +105,7 @@ async function fetchDistributions() {
 }
 
 async function onDistDateChange() {
-  await fetchDistributions();
+  await Promise.all([fetchDistributions(), fetchQueue()]);
   filterDistClients();
   if (currentDistClient !== null) {
     await loadChecklist();
@@ -93,15 +113,38 @@ async function onDistDateChange() {
 }
 
 function renderDistClients(list) {
-  document.getElementById('distClientRows').innerHTML = list.map(c => {
+  const sorted = [...list].sort((a, b) => {
+    const qa = queueByClient[Number(a.CLIENT_NUMBER)];
+    const qb = queueByClient[Number(b.CLIENT_NUMBER)];
+    const aChecked = Boolean(qa);
+    const bChecked = Boolean(qb);
+    if (aChecked && !bChecked) return -1;
+    if (!aChecked && bChecked) return 1;
+    if (aChecked && bChecked) {
+      if (qa.queueNumber !== qb.queueNumber) return qa.queueNumber - qb.queueNumber;
+    }
+    const lastCmp = String(a.LAST_NAME || '').localeCompare(String(b.LAST_NAME || ''), undefined, { sensitivity: 'base' });
+    if (lastCmp !== 0) return lastCmp;
+    return String(a.FIRST_NAME || '').localeCompare(String(b.FIRST_NAME || ''), undefined, { sensitivity: 'base' });
+  });
+
+  document.getElementById('distClientRows').innerHTML = sorted.map(c => {
     const fullName = `${c.FIRST_NAME || ''} ${c.LAST_NAME || ''}`.trim();
     const escapedName = fullName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const count = distCountsByClient[c.CLIENT_NUMBER] || 0;
+    const qInfo = queueByClient[Number(c.CLIENT_NUMBER)];
+    let queueCell = '<span style="color:#94a3b8;">—</span>';
+    if (qInfo?.status === 'WAITING') {
+      queueCell = `<strong>#${qInfo.queueNumber}</strong> <span style="background:#dbeafe; color:#1e40af; padding:2px 8px; border-radius:999px; font-size:13px; font-weight:600; margin-left:6px;">Waiting</span>`;
+    } else if (qInfo?.status === 'SERVING') {
+      queueCell = `<strong>#${qInfo.queueNumber}</strong> <span style="background:#dcfce7; color:#166534; padding:2px 8px; border-radius:999px; font-size:13px; font-weight:600; margin-left:6px;">Now Serving</span>`;
+    }
     return `
-      <tr class="tappable-row" onclick="openChecklist(${c.CLIENT_NUMBER}, '${escapedName}')">
+      <tr class="tappable-row" onclick="selectClientForDistribution(${c.CLIENT_NUMBER}, '${escapedName}')">
+        <td>${queueCell}</td>
         <td>${c.CLIENT_NUMBER}</td>
-        <td>${c.LAST_NAME || ''}</td>
-        <td>${c.FIRST_NAME || ''}</td>
+        <td>${escapeHtml(c.LAST_NAME || '')}</td>
+        <td>${escapeHtml(c.FIRST_NAME || '')}</td>
         <td>${count}</td>
       </tr>
     `;
@@ -116,6 +159,48 @@ function filterDistClients() {
   ));
 }
 
+async function selectClientForDistribution(id, name) {
+  const date = document.getElementById('distDate').value;
+  try {
+    const res = await fetch(`/api/queue/serve/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ queue_date: date })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      alert(err.error || 'Failed to move client to Now Serving.');
+      return;
+    }
+  } catch (err) {
+    console.error('Error serving client:', err);
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.set('client', id);
+  url.searchParams.set('date', date);
+  window.history.replaceState({}, '', url.toString());
+  openChecklist(id, name);
+}
+
+async function finishDistribution() {
+  if (currentDistClient === null) return;
+  const date = document.getElementById('distDate').value;
+  const res = await fetch(`/api/queue/done/${encodeURIComponent(currentDistClient)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ queue_date: date })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || 'Failed to mark distribution as done.');
+    return;
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.delete('client');
+  window.history.replaceState({}, '', url.toString());
+  await switchClient();
+}
+
 function openChecklist(id, name) {
   currentDistClient = id;
   document.getElementById('distClientHeader').innerText = `Items for #${id} - ${name}`;
@@ -128,7 +213,7 @@ async function switchClient() {
   currentDistClient = null;
   document.getElementById('distClientSelect').style.display = 'block';
   document.getElementById('distChecklistSection').style.display = 'none';
-  await fetchDistributions();
+  await Promise.all([fetchDistributions(), fetchQueue()]);
   filterDistClients();
 }
 

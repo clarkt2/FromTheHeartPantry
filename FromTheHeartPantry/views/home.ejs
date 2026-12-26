@@ -21,6 +21,18 @@
     </a>
   <% } %>
 
+  <% if (user.groups.includes('Checkin_Clients')) { %>
+    <a href="/checkin" class="menu-card">
+      <h2>Client Check-In</h2>
+      <p>Check in arriving clients for food distribution and authorize status screens.</p>
+    </a>
+  <% } %>
+
+  <a href="/status" class="menu-card">
+    <h2>Queue Status Screen</h2>
+    <p>View live waiting and now serving lists for food distribution.</p>
+  </a>
+
   <% if (user.groups.includes('Distributor')) { %>
     <a href="/distributions" class="menu-card">
       <h2>Distributions</h2>

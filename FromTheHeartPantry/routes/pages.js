@@ -85,4 +85,16 @@ router.get('/users', requireAuth, requireGroup('Manage_User'), (req, res) => {
   res.render('users', { user: req.session.user });
 });
 
+router.get('/checkin', requireAuth, requireGroup('Checkin_Clients'), (req, res) => {
+  const today = new Date().toISOString().split('T')[0];
+  res.render('checkin', { user: req.session.user, today });
+});
+
+router.get('/status', (req, res) => {
+  res.render('status', {
+    user: req.session?.user || null,
+    isAuthenticated: Boolean(req.session?.user)
+  });
+});
+
 module.exports = router;
