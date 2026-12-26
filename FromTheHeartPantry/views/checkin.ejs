@@ -130,7 +130,7 @@ function getClientQueueInfo(clientNumber) {
 
 async function initCheckin() {
   const [clientsRes] = await Promise.all([
-    fetch('/api/clients'),
+    fetch('/api/clients?activeOnly=true'),
     refreshQueue()
   ]);
   if (clientsRes.ok) {

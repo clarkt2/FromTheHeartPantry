@@ -54,7 +54,7 @@ async function initDist() {
   }
 
   const [clientsRes] = await Promise.all([
-    fetch('/api/clients'),
+    fetch('/api/clients?activeOnly=true'),
     fetchDistributions(),
     fetchQueue()
   ]);

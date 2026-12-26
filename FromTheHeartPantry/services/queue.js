@@ -84,6 +84,8 @@ async function reloadQueue(dateStr) {
     JOIN clients c ON q.client_number = c.client_number
     WHERE TRUNC(q.queue_date) = TO_DATE(:queue_date, 'YYYY-MM-DD')
       AND q.status IN ('WAITING', 'SERVING')
+      AND NVL(c.banned, 'N') = 'N'
+      AND NVL(c.deceased, 'N') = 'N'
     ORDER BY q.queue_number ASC
   `, { queue_date: targetDate });
 
@@ -133,13 +135,21 @@ async function checkInClient(clientNumber, auditUser, dateStr) {
   const conn = await db.getConnection();
   try {
     const clientRes = await conn.execute(
-      `SELECT client_number, first_name, last_name FROM clients WHERE client_number = :client_number`,
+      `SELECT client_number, first_name, last_name, NVL(banned, 'N') AS banned, NVL(deceased, 'N') AS deceased FROM clients WHERE client_number = :client_number`,
       { client_number: clientNum }
     );
     const client = clientRes.rows[0];
     if (!client) {
       const err = new Error(`Client #${clientNum} not found.`);
       err.statusCode = 404;
+      throw err;
+    }
+    if (client.BANNED === 'Y' || client.DECEASED === 'Y') {
+      const reason = client.BANNED === 'Y' && client.DECEASED === 'Y'
+        ? 'banned and deceased'
+        : (client.BANNED === 'Y' ? 'banned' : 'deceased');
+      const err = new Error(`Client #${clientNum} cannot be checked in because they are marked as ${reason}.`);
+      err.statusCode = 409;
       throw err;
     }
 

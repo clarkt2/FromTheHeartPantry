@@ -241,9 +241,13 @@ router.get('/db/export/:format', requireAuth, requireGroup('Database_Administrat
 router.get('/clients', requireAuth, requireGroup('Client_List', 'Client_List_Administrator', 'Assistance_Provided', 'Distributor', 'Checkin_Clients'), async (req, res) => {
   try {
     const isAdmin = req.session.user.groups.includes('Client_List_Administrator');
+    const activeOnly = String(req.query.activeOnly || '').toLowerCase() === 'true' || req.query.activeOnly === '1';
+    const whereClause = activeOnly
+      ? `WHERE NVL(banned, 'N') = 'N' AND NVL(deceased, 'N') = 'N'`
+      : '';
     const sql = isAdmin
-      ? `SELECT * FROM clients ORDER BY last_name ASC, first_name ASC`
-      : `SELECT client_number, first_name, last_name FROM clients ORDER BY last_name ASC, first_name ASC`;
+      ? `SELECT * FROM clients ${whereClause} ORDER BY last_name ASC, first_name ASC`
+      : `SELECT client_number, first_name, last_name FROM clients ${whereClause} ORDER BY last_name ASC, first_name ASC`;
 
     const result = await db.execute(sql);
     res.json(result.rows);
@@ -279,6 +283,8 @@ router.get('/clients/:id', requireAuth, requireGroup('Client_List', 'Client_List
         c.*,
         TO_CHAR(c.birthday, 'YYYY-MM-DD') AS birthday_str,
         TO_CHAR(c.photo_release_date, 'YYYY-MM-DD') AS photo_release_date_str,
+        TO_CHAR(c.usda_qualified_date, 'YYYY-MM-DD') AS usda_qualified_date_str,
+        TO_CHAR(c.new_usda_date, 'YYYY-MM-DD') AS new_usda_date_str,
         CASE
           WHEN c.birthday IS NOT NULL AND c.birthday <= TRUNC(SYSDATE) THEN TRUNC(MONTHS_BETWEEN(TRUNC(SYSDATE), c.birthday) / 12)
           ELSE NULL
@@ -340,11 +346,14 @@ router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), 
       INSERT INTO clients (
         client_number, first_name, middle_name, last_name, birthday, address_line1, address_line2,
         city, state, zip_code, county, household_income, phone_number, email_address, photo_release_date,
+        usda_qualified_date, new_usda_date, notes, banned, deceased,
         created_by, created_at, modified_by, modified_at
       ) VALUES (
         :client_number, :first_name, :middle_name, :last_name, TO_DATE(:birthday, 'YYYY-MM-DD'), :address_line1, :address_line2,
         :city, :state, :zip_code, :county, :household_income, :phone_number, :email_address,
         TO_DATE(:photo_release_date, 'YYYY-MM-DD'),
+        TO_DATE(:usda_qualified_date, 'YYYY-MM-DD'), TO_DATE(:new_usda_date, 'YYYY-MM-DD'),
+        :notes, :banned, :deceased,
         :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
       )
     `, {
@@ -363,6 +372,11 @@ router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), 
       phone_number: phoneDigits ? Number(phoneDigits) : null,
       email_address: client.EMAIL_ADDRESS || null,
       photo_release_date: normalizeDateInput(client.PHOTO_RELEASE_DATE),
+      usda_qualified_date: normalizeDateInput(client.USDA_QUALIFIED_DATE),
+      new_usda_date: normalizeDateInput(client.NEW_USDA_DATE),
+      notes: client.NOTES ? String(client.NOTES).slice(0, 2000) : null,
+      banned: client.BANNED === 'Y' ? 'Y' : 'N',
+      deceased: client.DECEASED === 'Y' ? 'Y' : 'N',
       created_by: auditUser,
       modified_by: auditUser
     });
@@ -408,6 +422,11 @@ router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'
         phone_number = :phone_number,
         email_address = :email_address,
         photo_release_date = TO_DATE(:photo_release_date, 'YYYY-MM-DD'),
+        usda_qualified_date = TO_DATE(:usda_qualified_date, 'YYYY-MM-DD'),
+        new_usda_date = TO_DATE(:new_usda_date, 'YYYY-MM-DD'),
+        notes = :notes,
+        banned = :banned,
+        deceased = :deceased,
         modified_by = :modified_by,
         modified_at = SYSTIMESTAMP
       WHERE client_number = :client_number
@@ -427,6 +446,11 @@ router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'
       phone_number: phoneDigits ? Number(phoneDigits) : null,
       email_address: client.EMAIL_ADDRESS || null,
       photo_release_date: normalizeDateInput(client.PHOTO_RELEASE_DATE),
+      usda_qualified_date: normalizeDateInput(client.USDA_QUALIFIED_DATE),
+      new_usda_date: normalizeDateInput(client.NEW_USDA_DATE),
+      notes: client.NOTES ? String(client.NOTES).slice(0, 2000) : null,
+      banned: client.BANNED === 'Y' ? 'Y' : 'N',
+      deceased: client.DECEASED === 'Y' ? 'Y' : 'N',
       modified_by: auditUser
     });
 
