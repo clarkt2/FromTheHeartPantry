@@ -8,6 +8,7 @@ const config = require('../config/environments');
 const idcsService = require('../services/idcs');
 const queueService = require('../services/queue');
 const { requireAuth, requireGroup } = require('../middleware/auth');
+const { getEasternDateParts, getEasternDateString, formatEasternDateTime } = require('../utils/datetime');
 
 function getAuditUser(req) {
   return req.session?.user?.username || req.session?.user?.displayName || null;
@@ -23,10 +24,10 @@ function computeAgeFromDateStr(dateStr) {
   const normalized = normalizeDateInput(dateStr);
   if (!normalized) return null;
   const [year, month, day] = normalized.split('-').map(Number);
-  const today = new Date();
-  let age = today.getFullYear() - year;
-  const mDiff = (today.getMonth() + 1) - month;
-  if (mDiff < 0 || (mDiff === 0 && today.getDate() < day)) {
+  const today = getEasternDateParts();
+  let age = today.year - year;
+  const mDiff = today.month - month;
+  if (mDiff < 0 || (mDiff === 0 && today.day < day)) {
     age--;
   }
   return age >= 0 ? age : null;
@@ -97,7 +98,7 @@ function isMilkFundCategory(categoryName) {
 
 async function hasHouseholdMemberUnder18(clientId, referenceDateStr) {
   const hhClientCol = await getHouseholdClientColumn();
-  const refDate = normalizeDateInput(referenceDateStr) || new Date().toISOString().split('T')[0];
+  const refDate = normalizeDateInput(referenceDateStr) || getEasternDateString();
 
   const result = await db.execute(`
     SELECT 1 AS has_minor
@@ -582,7 +583,7 @@ router.delete('/assistance', requireAuth, requireGroup('Assistance_Provided'), a
 
 router.get('/distributions', requireAuth, requireGroup('Distributor'), async (req, res) => {
   try {
-    const dateStr = req.query.date || new Date().toISOString().split('T')[0];
+    const dateStr = req.query.date || getEasternDateString();
     const result = await db.execute(`
       SELECT
         d.client_number,
@@ -614,7 +615,7 @@ router.get('/distributions/:clientId', requireAuth, requireGroup('Distributor'),
     if (!Number.isFinite(clientId)) {
       return res.status(400).json({ error: 'Invalid client ID.' });
     }
-    const dateStr = normalizeDateInput(req.query.date) || new Date().toISOString().split('T')[0];
+    const dateStr = normalizeDateInput(req.query.date) || getEasternDateString();
     const [result, hasMinorInHousehold] = await Promise.all([
       db.execute(`
         SELECT
@@ -938,7 +939,7 @@ router.get('/reports/export/:format', requireAuth, requireGroup('Reports'), asyn
     doc.pipe(res);
 
     doc.fontSize(18).text('From The Heart Pantry - 4-Week Distribution Report', { align: 'center' });
-    doc.fontSize(10).text(`Generated: ${new Date().toLocaleString()}`, { align: 'center' });
+    doc.fontSize(10).text(`Generated: ${formatEasternDateTime()}`, { align: 'center' });
     doc.moveDown(1.5);
 
     doc.fontSize(10).font('Helvetica-Bold');

@@ -1,12 +1,13 @@
 const crypto = require('crypto');
 const db = require('./db');
+const { getEasternDateString } = require('../utils/datetime');
 
 const PAIRING_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function normalizeDateStr(val) {
-  if (!val) return new Date().toISOString().split('T')[0];
+  if (!val) return getEasternDateString();
   const datePart = String(val).trim().split('T')[0];
-  return /^\d{4}-\d{2}-\d{2}$/.test(datePart) ? datePart : new Date().toISOString().split('T')[0];
+  return /^\d{4}-\d{2}-\d{2}$/.test(datePart) ? datePart : getEasternDateString();
 }
 
 function generatePairingCode(length = 6) {

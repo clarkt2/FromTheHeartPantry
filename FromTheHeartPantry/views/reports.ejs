@@ -22,7 +22,7 @@
     <tbody>
       <% rows.forEach(r => { %>
         <tr>
-          <td><%= new Date(r.DISTRIBUTION_DATE).toISOString().split('T')[0] %></td>
+          <td><%= r.DIST_DATE || getEasternDateString(new Date(r.DISTRIBUTION_DATE)) %></td>
           <td><%= r.CLIENT_NUMBER %></td>
           <td><%= r.CLIENT_NAME %></td>
           <td><%= r.ITEM_CODE %></td>

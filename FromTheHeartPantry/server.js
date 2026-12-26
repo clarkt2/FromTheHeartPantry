@@ -5,6 +5,7 @@ const path = require('path');
 const config = require('./config/environments');
 const db = require('./services/db');
 const queueService = require('./services/queue');
+const { EASTERN_TIMEZONE, getEasternDateString, formatEasternDateTime } = require('./utils/datetime');
 
 const authRoutes = require('./routes/auth');
 const pageRoutes = require('./routes/pages');
@@ -33,6 +34,9 @@ app.use(session({
 
 app.use((req, res, next) => {
   res.locals.env = config.current;
+  res.locals.EASTERN_TIMEZONE = EASTERN_TIMEZONE;
+  res.locals.getEasternDateString = getEasternDateString;
+  res.locals.formatEasternDateTime = formatEasternDateTime;
   next();
 });
 
