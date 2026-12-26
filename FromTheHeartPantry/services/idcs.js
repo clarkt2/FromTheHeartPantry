@@ -9,7 +9,8 @@ const ALLOWED_GROUPS = [
   'Distributor',
   'Reports',
   'Items',
-  'Manage_User'
+  'Manage_User',
+  'Checkin_Clients'
 ];
 
 let cachedSvcToken = null;

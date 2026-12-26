@@ -6,6 +6,7 @@ const oracledb = require('oracledb');
 const db = require('../services/db');
 const config = require('../config/environments');
 const idcsService = require('../services/idcs');
+const queueService = require('../services/queue');
 const { requireAuth, requireGroup } = require('../middleware/auth');
 
 function getAuditUser(req) {
@@ -143,7 +144,9 @@ const TABLES = [
   'ITEM_CATEGORY',
   'ITEMS',
   'ASSISTANCE_PROVIDED',
-  'DISTRIBUTIONS'
+  'DISTRIBUTIONS',
+  'CLIENT_QUEUE',
+  'STATUS_SCREEN_TOKENS'
 ];
 
 router.get('/db/export/:format', requireAuth, requireGroup('Database_Administrator'), async (req, res) => {
@@ -234,7 +237,7 @@ router.get('/db/export/:format', requireAuth, requireGroup('Database_Administrat
   res.status(400).json({ error: 'Unsupported export format' });
 });
 
-router.get('/clients', requireAuth, requireGroup('Client_List', 'Client_List_Administrator', 'Assistance_Provided', 'Distributor'), async (req, res) => {
+router.get('/clients', requireAuth, requireGroup('Client_List', 'Client_List_Administrator', 'Assistance_Provided', 'Distributor', 'Checkin_Clients'), async (req, res) => {
   try {
     const isAdmin = req.session.user.groups.includes('Client_List_Administrator');
     const sql = isAdmin
@@ -1052,6 +1055,142 @@ router.delete('/users/:id', requireAuth, requireGroup('Manage_User'), async (req
     res.json({ success: true });
   } catch (err) {
     sendIdcsError(res, err, 'DELETE /api/users/:id', 'Failed to delete IDCS user.');
+  }
+});
+
+// --- Client Check-In, Queue & Status Screen Routes ---
+
+const SCREEN_COOKIE_NAME = 'pantry_screen_id';
+
+function parseCookieHeader(cookieHeader) {
+  const cookies = {};
+  if (!cookieHeader) return cookies;
+  for (const part of String(cookieHeader).split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      cookies[key] = decodeURIComponent(val);
+    } catch (_) {
+      cookies[key] = val;
+    }
+  }
+  return cookies;
+}
+
+function sendQueueError(res, err, logLabel, fallback) {
+  const status = err?.statusCode || 500;
+  console.error(`[${logLabel} Error]`, err?.message || err);
+  res.status(status).json({ error: err?.message || fallback });
+}
+
+router.get('/queue', requireAuth, async (req, res) => {
+  try {
+    const state = await queueService.getQueueState(req.query.date);
+    res.json(state);
+  } catch (err) {
+    sendQueueError(res, err, 'GET /api/queue', 'Failed to load queue state.');
+  }
+});
+
+router.post('/queue/reload', requireAuth, requireGroup('Checkin_Clients', 'Distributor', 'Database_Administrator'), async (req, res) => {
+  try {
+    const state = await queueService.reloadQueue(req.body?.date || req.query.date);
+    res.json({ success: true, ...state });
+  } catch (err) {
+    sendQueueError(res, err, 'POST /api/queue/reload', 'Failed to reload queue from database.');
+  }
+});
+
+router.post('/checkin', requireAuth, requireGroup('Checkin_Clients'), async (req, res) => {
+  try {
+    const { client_number, queue_date } = req.body || {};
+    const auditUser = getAuditUser(req);
+    const result = await queueService.checkInClient(client_number, auditUser, queue_date);
+    res.status(201).json(result);
+  } catch (err) {
+    sendQueueError(res, err, 'POST /api/checkin', 'Failed to check in client.');
+  }
+});
+
+router.delete('/checkin/:clientNumber', requireAuth, requireGroup('Checkin_Clients'), async (req, res) => {
+  try {
+    const auditUser = getAuditUser(req);
+    const result = await queueService.removeWaitingClient(req.params.clientNumber, auditUser, req.query.date);
+    res.json(result);
+  } catch (err) {
+    sendQueueError(res, err, 'DELETE /api/checkin/:clientNumber', 'Failed to remove client from waiting list.');
+  }
+});
+
+router.post('/queue/serve/:clientNumber', requireAuth, requireGroup('Distributor'), async (req, res) => {
+  try {
+    const auditUser = getAuditUser(req);
+    const dateStr = req.body?.queue_date || req.query.date;
+    const result = await queueService.startServingClient(req.params.clientNumber, auditUser, dateStr);
+    res.json(result);
+  } catch (err) {
+    sendQueueError(res, err, 'POST /api/queue/serve/:clientNumber', 'Failed to move client to now serving.');
+  }
+});
+
+router.post('/queue/done/:clientNumber', requireAuth, requireGroup('Distributor'), async (req, res) => {
+  try {
+    const auditUser = getAuditUser(req);
+    const dateStr = req.body?.queue_date || req.query.date;
+    const result = await queueService.completeServingClient(req.params.clientNumber, auditUser, dateStr);
+    res.json(result);
+  } catch (err) {
+    sendQueueError(res, err, 'POST /api/queue/done/:clientNumber', 'Failed to complete client distribution.');
+  }
+});
+
+router.get('/status-screen/state', async (req, res) => {
+  try {
+    if (req.session?.user) {
+      const state = await queueService.getQueueState(req.query.date);
+      return res.json({ authorized: true, viaSession: true, ...state });
+    }
+
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const existingScreenId = cookies[SCREEN_COOKIE_NAME];
+    const screen = await queueService.getOrCreateStatusScreen(existingScreenId);
+
+    if (screen.isNew || existingScreenId !== screen.screenId) {
+      res.cookie(SCREEN_COOKIE_NAME, screen.screenId, {
+        httpOnly: true,
+        sameSite: 'lax',
+        maxAge: 365 * 24 * 60 * 60 * 1000
+      });
+    }
+
+    if (!screen.authorized) {
+      return res.json({
+        authorized: false,
+        pairingCode: screen.pairingCode
+      });
+    }
+
+    const state = await queueService.getQueueState(req.query.date);
+    return res.json({
+      authorized: true,
+      screenLabel: screen.screenLabel,
+      ...state
+    });
+  } catch (err) {
+    sendQueueError(res, err, 'GET /api/status-screen/state', 'Failed to load status screen.');
+  }
+});
+
+router.post('/status-screen/authorize', requireAuth, requireGroup('Checkin_Clients'), async (req, res) => {
+  try {
+    const { pairing_code, screen_label } = req.body || {};
+    const auditUser = getAuditUser(req);
+    const result = await queueService.authorizeStatusScreen(pairing_code, auditUser, screen_label);
+    res.json(result);
+  } catch (err) {
+    sendQueueError(res, err, 'POST /api/status-screen/authorize', 'Failed to authorize status screen.');
   }
 });
 

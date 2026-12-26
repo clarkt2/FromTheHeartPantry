@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>From The Heart Pantry - Queue Status</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --next-bg: #1e3a8a;
+      --serving: #16a34a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 20px 32px;
+      background: #020617;
+      border-bottom: 2px solid var(--border);
+    }
+    .header h1 {
+      margin: 0;
+      font-size: clamp(22px, 3vw, 36px);
+      letter-spacing: 0.5px;
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      font-size: clamp(16px, 2vw, 24px);
+      color: var(--muted);
+    }
+    .menu-link {
+      color: #fff;
+      text-decoration: none;
+      background: var(--surface);
+      border: 2px solid var(--border);
+      padding: 8px 16px;
+      border-radius: 10px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    main {
+      flex: 1;
+      padding: 28px 32px;
+      display: flex;
+      flex-direction: column;
+    }
+    .pair-card {
+      max-width: 720px;
+      margin: auto;
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 20px;
+      padding: 48px 36px;
+      text-align: center;
+    }
+    .pair-code {
+      font-size: clamp(56px, 10vw, 112px);
+      font-weight: 800;
+      letter-spacing: 14px;
+      color: #60a5fa;
+      margin: 28px 0;
+      padding: 18px 28px;
+      background: #020617;
+      border-radius: 16px;
+      border: 2px dashed var(--primary);
+      display: inline-block;
+    }
+    .board {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 28px;
+      flex: 1;
+    }
+    @media (max-width: 900px) {
+      .board { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 20px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel h2 {
+      margin: 0 0 18px 0;
+      font-size: clamp(22px, 2.6vw, 32px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 12px;
+      border-bottom: 2px solid var(--border);
+    }
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .queue-item {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      padding: 18px 22px;
+      border-radius: 14px;
+      background: #0f172a;
+      border: 2px solid var(--border);
+      font-size: clamp(20px, 2.4vw, 30px);
+    }
+    .queue-item.next-up {
+      background: var(--next-bg);
+      border-color: #60a5fa;
+      font-size: clamp(24px, 3vw, 38px);
+      font-weight: 700;
+    }
+    .queue-item.serving-item {
+      background: #14532d;
+      border-color: #22c55e;
+      font-size: clamp(22px, 2.6vw, 34px);
+      font-weight: 700;
+    }
+    .num-pill {
+      min-width: 72px;
+      text-align: center;
+      padding: 8px 14px;
+      border-radius: 12px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 800;
+    }
+    .serving-item .num-pill {
+      background: var(--serving);
+    }
+    .client-meta {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .client-sub {
+      font-size: 0.6em;
+      color: #cbd5e1;
+      font-weight: 500;
+    }
+    .next-tag {
+      font-size: 0.5em;
+      background: #fbbf24;
+      color: #0f172a;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    .empty {
+      color: var(--muted);
+      font-size: clamp(18px, 2vw, 24px);
+      text-align: center;
+      padding: 40px 12px;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <h1>From The Heart Pantry — Queue Status</h1>
+    <div class="header-right">
+      <span id="clock"></span>
+      <% if (isAuthenticated) { %>
+        <a href="/home" class="menu-link">Menu</a>
+      <% } %>
+    </div>
+  </header>
+
+  <main>
+    <div id="pairSection" class="pair-card" style="display:none;">
+      <h2 style="margin:0; font-size:clamp(24px,3vw,36px);">Authorize This Display</h2>
+      <p style="color:#cbd5e1; font-size:clamp(16px,2vw,22px); margin-top:14px;">
+        Enter the code below on the <strong>Client Check-In</strong> screen to connect this display:
+      </p>
+      <div id="pairingCode" class="pair-code">------</div>
+      <p id="pairStatus" style="color:#94a3b8; font-size:16px; margin:0;">Waiting for authorization...</p>
+    </div>
+
+    <div id="boardSection" class="board" style="display:none;">
+      <section class="panel">
+        <h2>
+          <span>Waiting for Distribution</span>
+          <span id="waitingCount" style="color:#60a5fa;">0</span>
+        </h2>
+        <div id="waitingList" class="queue-list"></div>
+      </section>
+
+      <section class="panel">
+        <h2>
+          <span>Now Serving</span>
+          <span id="servingCount" style="color:#4ade80;">0</span>
+        </h2>
+        <div id="servingList" class="queue-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    function escapeHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function updateClock() {
+      const now = new Date();
+      document.getElementById('clock').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+
+    async function pollStatus() {
+      try {
+        const res = await fetch('/api/status-screen/state', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+
+        if (!data.authorized) {
+          document.getElementById('pairSection').style.display = 'block';
+          document.getElementById('boardSection').style.display = 'none';
+          document.getElementById('pairingCode').textContent = data.pairingCode || '------';
+          return;
+        }
+
+        document.getElementById('pairSection').style.display = 'none';
+        document.getElementById('boardSection').style.display = 'grid';
+
+        const waiting = Array.isArray(data.waiting) ? data.waiting : [];
+        const serving = Array.isArray(data.nowServing) ? data.nowServing : [];
+
+        document.getElementById('waitingCount').textContent = waiting.length;
+        document.getElementById('servingCount').textContent = serving.length;
+
+        const waitingEl = document.getElementById('waitingList');
+        if (waiting.length === 0) {
+          waitingEl.innerHTML = '<div class="empty">No clients currently waiting.</div>';
+        } else {
+          waitingEl.innerHTML = waiting.map((w, idx) => `
+            <div class="queue-item ${idx === 0 ? 'next-up' : ''}">
+              <div class="num-pill">#${w.QUEUE_NUMBER}</div>
+              <div class="client-meta">
+                <div>${escapeHtml(w.CLIENT_NAME || 'Client #' + w.CLIENT_NUMBER)}</div>
+                <div class="client-sub">Client #${w.CLIENT_NUMBER}</div>
+              </div>
+              ${idx === 0 ? '<div class="next-tag">Next</div>' : ''}
+            </div>
+          `).join('');
+        }
+
+        const servingEl = document.getElementById('servingList');
+        if (serving.length === 0) {
+          servingEl.innerHTML = '<div class="empty">Waiting for next client to be called.</div>';
+        } else {
+          servingEl.innerHTML = serving.map(s => `
+            <div class="queue-item serving-item">
+              <div class="num-pill">#${s.QUEUE_NUMBER}</div>
+              <div class="client-meta">
+                <div>${escapeHtml(s.CLIENT_NAME || 'Client #' + s.CLIENT_NUMBER)}</div>
+                <div class="client-sub">Client #${s.CLIENT_NUMBER}</div>
+              </div>
+            </div>
+          `).join('');
+        }
+      } catch (err) {
+        console.error('Status poll error:', err);
+      }
+    }
+
+    updateClock();
+    pollStatus();
+    setInterval(updateClock, 15000);
+    setInterval(pollStatus, 5000);
+  </script>
+</body>
+</html>

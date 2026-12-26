@@ -1,0 +1,329 @@
+<%- include('partials/header') %>
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+  <h1 style="margin:0;">Client Check-In</h1>
+  <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+    <label for="checkinDate" style="font-weight:600; white-space:nowrap;">Date:</label>
+    <input type="date" id="checkinDate" value="<%= today %>" onchange="refreshQueue()" style="width:auto;">
+    <a href="/status" target="_blank" rel="noopener noreferrer" class="btn btn-outline">Open Status Screen</a>
+  </div>
+</div>
+
+<div id="checkinMsg" style="display:none; padding:12px 16px; border-radius:10px; margin-bottom:14px; font-weight:500;"></div>
+
+<div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-bottom:20px;">
+  <div style="background:#fff; padding:18px; border-radius:12px; border:2px solid #cbd5e1;">
+    <h2 style="margin:0 0 10px 0; font-size:20px; color:var(--primary);">Selected Client</h2>
+    <div id="selectedClientBox" style="color:#64748b; margin-bottom:14px; min-height:28px;">
+      Tap a client from the list below to select them.
+    </div>
+    <button type="button" id="checkInBtn" class="btn btn-success" style="width:100%;" onclick="checkInSelected()" disabled>
+      Check In Selected Client
+    </button>
+  </div>
+
+  <form onsubmit="authorizeScreen(event)" style="background:#fff; padding:18px; border-radius:12px; border:2px solid #cbd5e1;">
+    <h2 style="margin:0 0 10px 0; font-size:20px; color:var(--primary);">Authorize Status Screen</h2>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <input type="text" id="pairingCode" placeholder="Enter 6-char code" maxlength="12" style="flex:1; min-width:140px; text-transform:uppercase; font-weight:700; letter-spacing:2px;" required>
+      <button type="submit" class="btn btn-primary">Authorize</button>
+    </div>
+    <input type="text" id="screenLabel" placeholder="Optional label (e.g., Lobby TV)" style="margin-top:10px;">
+    <div id="pairingMsg" style="display:none; margin-top:10px; font-size:15px; font-weight:600;"></div>
+  </form>
+</div>
+
+<div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:16px; margin-bottom:24px;">
+  <div style="background:#fff; padding:16px; border-radius:12px; border:1px solid #cbd5e1;">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2 style="margin:0; font-size:20px; color:var(--primary);">Waiting for Distribution (<span id="waitingCount">0</span>)</h2>
+    </div>
+    <div class="table-wrap" style="margin-top:10px;">
+      <table id="waitingTable">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Client #</th>
+            <th>Name</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="waitingBody">
+          <tr><td colspan="4" style="text-align:center; color:#64748b;">No clients waiting.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div style="background:#fff; padding:16px; border-radius:12px; border:1px solid #cbd5e1;">
+    <h2 style="margin:0; font-size:20px; color:var(--success);">Now Serving (<span id="servingCount">0</span>)</h2>
+    <div class="table-wrap" style="margin-top:10px;">
+      <table id="servingTable">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Client #</th>
+            <th>Name</th>
+          </tr>
+        </thead>
+        <tbody id="servingBody">
+          <tr><td colspan="3" style="text-align:center; color:#64748b;">No clients currently being served.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<h2 style="margin:0 0 8px 0;">Select Client to Check In</h2>
+<input type="text" id="checkinSearch" placeholder="Search client by name or number..." onkeyup="filterCheckinClients()">
+
+<div class="table-wrap">
+  <table id="checkinClientTable">
+    <thead>
+      <tr>
+        <th onclick="sortTable('checkinClientTable', 0, true)">Client #</th>
+        <th onclick="sortTable('checkinClientTable', 1)">Last Name</th>
+        <th onclick="sortTable('checkinClientTable', 2)">First Name</th>
+        <th onclick="sortTable('checkinClientTable', 3)">Queue Status</th>
+      </tr>
+    </thead>
+    <tbody id="checkinClientRows"></tbody>
+  </table>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+let allClients = [];
+let queueState = { waiting: [], nowServing: [] };
+let selectedClient = null;
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function showMsg(text, isError = false) {
+  const el = document.getElementById('checkinMsg');
+  el.textContent = text;
+  el.style.display = 'block';
+  el.style.background = isError ? '#fee2e2' : '#dcfce7';
+  el.style.color = isError ? '#991b1b' : '#166534';
+}
+
+function showPairingMsg(text, isError = false) {
+  const el = document.getElementById('pairingMsg');
+  el.textContent = text;
+  el.style.display = 'block';
+  el.style.color = isError ? '#991b1b' : '#166534';
+}
+
+function getClientQueueInfo(clientNumber) {
+  const w = (queueState.waiting || []).find(item => Number(item.CLIENT_NUMBER) === Number(clientNumber));
+  if (w) return { status: 'WAITING', queueNumber: w.QUEUE_NUMBER };
+  const s = (queueState.nowServing || []).find(item => Number(item.CLIENT_NUMBER) === Number(clientNumber));
+  if (s) return { status: 'SERVING', queueNumber: s.QUEUE_NUMBER };
+  return null;
+}
+
+async function initCheckin() {
+  const [clientsRes] = await Promise.all([
+    fetch('/api/clients'),
+    refreshQueue()
+  ]);
+  if (clientsRes.ok) {
+    allClients = await clientsRes.json();
+  } else {
+    showMsg('Failed to load clients.', true);
+  }
+  filterCheckinClients();
+}
+
+async function refreshQueue() {
+  const date = document.getElementById('checkinDate').value;
+  const res = await fetch(`/api/queue?date=${encodeURIComponent(date)}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    showMsg(err.error || 'Failed to load queue.', true);
+    return;
+  }
+  queueState = await res.json();
+  renderQueuePanels();
+  filterCheckinClients();
+}
+
+function renderQueuePanels() {
+  const waiting = queueState.waiting || [];
+  const serving = queueState.nowServing || [];
+  document.getElementById('waitingCount').textContent = waiting.length;
+  document.getElementById('servingCount').textContent = serving.length;
+
+  const wBody = document.getElementById('waitingBody');
+  if (waiting.length === 0) {
+    wBody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#64748b;">No clients waiting.</td></tr>';
+  } else {
+    wBody.innerHTML = waiting.map(w => `
+      <tr>
+        <td><strong>#${w.QUEUE_NUMBER}</strong></td>
+        <td>${w.CLIENT_NUMBER}</td>
+        <td>${escapeHtml(w.CLIENT_NAME)}</td>
+        <td>
+          <button type="button" class="btn btn-danger" style="min-height:40px; padding:6px 12px; font-size:15px;" onclick="removeWaiting(${w.CLIENT_NUMBER})">Remove</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  const sBody = document.getElementById('servingBody');
+  if (serving.length === 0) {
+    sBody.innerHTML = '<tr><td colspan="3" style="text-align:center; color:#64748b;">No clients currently being served.</td></tr>';
+  } else {
+    sBody.innerHTML = serving.map(s => `
+      <tr>
+        <td><strong>#${s.QUEUE_NUMBER}</strong></td>
+        <td>${s.CLIENT_NUMBER}</td>
+        <td>${escapeHtml(s.CLIENT_NAME)}</td>
+      </tr>
+    `).join('');
+  }
+}
+
+function renderCheckinClients(list) {
+  const tbody = document.getElementById('checkinClientRows');
+  tbody.innerHTML = list.map(c => {
+    const isSelected = selectedClient && Number(selectedClient.CLIENT_NUMBER) === Number(c.CLIENT_NUMBER);
+    const qInfo = getClientQueueInfo(c.CLIENT_NUMBER);
+    let badge = '<span style="color:#94a3b8; font-size:15px;">Not Checked In</span>';
+    if (qInfo?.status === 'WAITING') {
+      badge = `<span style="display:inline-block; background:#dbeafe; color:#1e40af; padding:4px 10px; border-radius:999px; font-size:14px; font-weight:600;">Waiting (#${qInfo.queueNumber})</span>`;
+    } else if (qInfo?.status === 'SERVING') {
+      badge = `<span style="display:inline-block; background:#dcfce7; color:#166534; padding:4px 10px; border-radius:999px; font-size:14px; font-weight:600;">Now Serving (#${qInfo.queueNumber})</span>`;
+    }
+    const rowStyle = isSelected ? 'background:#dbeafe; font-weight:600;' : '';
+    return `
+      <tr class="tappable-row" style="${rowStyle}" onclick="selectClient(${c.CLIENT_NUMBER})">
+        <td>${c.CLIENT_NUMBER}</td>
+        <td>${escapeHtml(c.LAST_NAME || '')}</td>
+        <td>${escapeHtml(c.FIRST_NAME || '')}</td>
+        <td>${badge}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function filterCheckinClients() {
+  const q = document.getElementById('checkinSearch').value.trim().toLowerCase();
+  const filtered = allClients.filter(c =>
+    String(c.CLIENT_NUMBER).includes(q) ||
+    (`${c.FIRST_NAME || ''} ${c.LAST_NAME || ''}`).toLowerCase().includes(q) ||
+    (`${c.LAST_NAME || ''}, ${c.FIRST_NAME || ''}`).toLowerCase().includes(q)
+  );
+  renderCheckinClients(filtered);
+}
+
+function selectClient(clientNumber) {
+  selectedClient = allClients.find(c => Number(c.CLIENT_NUMBER) === Number(clientNumber)) || null;
+  const box = document.getElementById('selectedClientBox');
+  const btn = document.getElementById('checkInBtn');
+  if (!selectedClient) {
+    box.textContent = 'Tap a client from the list below to select them.';
+    btn.disabled = true;
+    filterCheckinClients();
+    return;
+  }
+
+  const fullName = `${selectedClient.FIRST_NAME || ''} ${selectedClient.LAST_NAME || ''}`.trim();
+  const qInfo = getClientQueueInfo(selectedClient.CLIENT_NUMBER);
+  if (qInfo) {
+    box.innerHTML = `<strong>#${selectedClient.CLIENT_NUMBER} - ${escapeHtml(fullName)}</strong><br><span style="color:#b45309; font-size:15px;">Already ${qInfo.status === 'SERVING' ? 'being served' : 'waiting'} (#${qInfo.queueNumber} in line).</span>`;
+    btn.disabled = true;
+  } else {
+    box.innerHTML = `<strong>#${selectedClient.CLIENT_NUMBER} - ${escapeHtml(fullName)}</strong>`;
+    btn.disabled = false;
+  }
+  filterCheckinClients();
+}
+
+async function checkInSelected() {
+  if (!selectedClient) return;
+  const btn = document.getElementById('checkInBtn');
+  btn.disabled = true;
+
+  const date = document.getElementById('checkinDate').value;
+  try {
+    const res = await fetch('/api/checkin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_number: selectedClient.CLIENT_NUMBER,
+        queue_date: date
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showMsg(data.error || 'Failed to check in client.', true);
+      btn.disabled = false;
+      return;
+    }
+
+    const fullName = `${selectedClient.FIRST_NAME || ''} ${selectedClient.LAST_NAME || ''}`.trim();
+    showMsg(`Checked in #${selectedClient.CLIENT_NUMBER} - ${fullName} as #${data.queue_number} in line.`);
+    queueState = data.state || queueState;
+    selectedClient = null;
+    document.getElementById('selectedClientBox').textContent = 'Tap a client from the list below to select them.';
+    renderQueuePanels();
+    filterCheckinClients();
+  } catch (err) {
+    console.error(err);
+    showMsg('Network error checking in client.', true);
+    btn.disabled = false;
+  }
+}
+
+async function removeWaiting(clientNumber) {
+  if (!confirm(`Remove client #${clientNumber} from the waiting list?`)) return;
+  const date = document.getElementById('checkinDate').value;
+  const res = await fetch(`/api/checkin/${encodeURIComponent(clientNumber)}?date=${encodeURIComponent(date)}`, {
+    method: 'DELETE'
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showMsg(data.error || 'Failed to remove client.', true);
+    return;
+  }
+  queueState = data.state || queueState;
+  showMsg(`Removed client #${clientNumber} from the waiting list.`);
+  renderQueuePanels();
+  filterCheckinClients();
+}
+
+async function authorizeScreen(e) {
+  e.preventDefault();
+  const pairing_code = document.getElementById('pairingCode').value.trim();
+  const screen_label = document.getElementById('screenLabel').value.trim();
+  try {
+    const res = await fetch('/api/status-screen/authorize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairing_code, screen_label })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showPairingMsg(data.error || 'Failed to authorize status screen.', true);
+      return;
+    }
+    showPairingMsg(`Status screen code ${data.pairing_code} authorized!`);
+    document.getElementById('pairingCode').value = '';
+    document.getElementById('screenLabel').value = '';
+  } catch (err) {
+    console.error(err);
+    showPairingMsg('Network error authorizing status screen.', true);
+  }
+}
+
+initCheckin();
+setInterval(refreshQueue, 10000);
+</script>
+</main></body></html>
