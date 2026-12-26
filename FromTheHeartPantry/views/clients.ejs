@@ -54,6 +54,17 @@
         <div><label>Phone Number</label><input type="number" id="c_phone" class="sensitive-field"></div>
         <div><label>Email</label><input type="email" id="c_email" class="sensitive-field"></div>
         <div><label>Photo Release Date</label><input type="date" id="c_photo" class="sensitive-field"></div>
+        <div><label>USDA Qualified Date</label><input type="date" id="c_usda_qualified" class="sensitive-field"></div>
+        <div><label>New USDA Date</label><input type="date" id="c_new_usda" class="sensitive-field"></div>
+        <div><label>Banned</label><select id="c_banned" class="sensitive-field">
+          <option value="N">No</option>
+          <option value="Y">Yes</option>
+        </select></div>
+        <div><label>Deceased</label><select id="c_deceased" class="sensitive-field">
+          <option value="N">No</option>
+          <option value="Y">Yes</option>
+        </select></div>
+        <div style="grid-column: 1 / -1;"><label>Notes</label><textarea id="c_notes" class="sensitive-field" maxlength="2000" rows="3"></textarea></div>
       </div>
 
       <div id="householdSection" style="margin-top:24px;">
@@ -93,14 +104,23 @@ async function loadClients() {
 
 function renderClients(list) {
   const tbody = document.getElementById('clientsBody');
-  tbody.innerHTML = list.map(c => `
-    <tr class="tappable-row" onclick="viewClient(${c.CLIENT_NUMBER})">
-      <td>${c.CLIENT_NUMBER}</td>
-      <td>${c.LAST_NAME || ''}</td>
-      <td>${c.FIRST_NAME || ''}</td>
-      ${IS_ADMIN ? `<td>${c.CITY || ''}</td><td>${c.PHONE_NUMBER || ''}</td>` : ''}
-    </tr>
-  `).join('');
+  tbody.innerHTML = list.map(c => {
+    const flags = [];
+    if (IS_ADMIN && c.BANNED === 'Y') {
+      flags.push('<span style="display:inline-block; background:#fee2e2; color:#991b1b; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:700; margin-left:6px;">Banned</span>');
+    }
+    if (IS_ADMIN && c.DECEASED === 'Y') {
+      flags.push('<span style="display:inline-block; background:#e2e8f0; color:#334155; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:700; margin-left:6px;">Deceased</span>');
+    }
+    return `
+      <tr class="tappable-row" onclick="viewClient(${c.CLIENT_NUMBER})">
+        <td>${c.CLIENT_NUMBER}</td>
+        <td>${escapeAttr(c.LAST_NAME || '')}${flags.join('')}</td>
+        <td>${escapeAttr(c.FIRST_NAME || '')}</td>
+        ${IS_ADMIN ? `<td>${escapeAttr(c.CITY || '')}</td><td>${c.PHONE_NUMBER || ''}</td>` : ''}
+      </tr>
+    `;
+  }).join('');
 }
 
 function filterClients() {
@@ -162,6 +182,11 @@ function openClientModal() {
   document.getElementById('clientForm').reset();
   document.getElementById('c_number').value = '';
   document.getElementById('c_age').value = '';
+  document.getElementById('c_banned').value = 'N';
+  document.getElementById('c_deceased').value = 'N';
+  document.getElementById('c_notes').value = '';
+  document.getElementById('c_usda_qualified').value = '';
+  document.getElementById('c_new_usda').value = '';
   document.getElementById('sensitiveNotice').style.display = 'none';
   document.querySelectorAll('.sensitive-field').forEach(el => { el.disabled = false; });
   document.getElementById('c_first').disabled = false;
@@ -220,6 +245,11 @@ async function viewClient(id) {
       document.getElementById('c_phone').value = (c.PHONE_NUMBER !== null && c.PHONE_NUMBER !== undefined) ? c.PHONE_NUMBER : '';
       document.getElementById('c_email').value = c.EMAIL_ADDRESS || '';
       document.getElementById('c_photo').value = c.PHOTO_RELEASE_DATE_STR || (c.PHOTO_RELEASE_DATE ? c.PHOTO_RELEASE_DATE.split('T')[0] : '');
+      document.getElementById('c_usda_qualified').value = c.USDA_QUALIFIED_DATE_STR || (c.USDA_QUALIFIED_DATE ? c.USDA_QUALIFIED_DATE.split('T')[0] : '');
+      document.getElementById('c_new_usda').value = c.NEW_USDA_DATE_STR || (c.NEW_USDA_DATE ? c.NEW_USDA_DATE.split('T')[0] : '');
+      document.getElementById('c_banned').value = c.BANNED === 'Y' ? 'Y' : 'N';
+      document.getElementById('c_deceased').value = c.DECEASED === 'Y' ? 'Y' : 'N';
+      document.getElementById('c_notes').value = c.NOTES || '';
       const deleteBtn = document.getElementById('deleteClientBtn');
       if (deleteBtn) deleteBtn.style.display = 'inline-flex';
       document.getElementById('householdList').innerHTML = '';
@@ -288,7 +318,12 @@ async function saveClient(e) {
     HOUSEHOLD_INCOME: document.getElementById('c_income').value,
     PHONE_NUMBER: document.getElementById('c_phone').value,
     EMAIL_ADDRESS: document.getElementById('c_email').value,
-    PHOTO_RELEASE_DATE: document.getElementById('c_photo').value
+    PHOTO_RELEASE_DATE: document.getElementById('c_photo').value,
+    USDA_QUALIFIED_DATE: document.getElementById('c_usda_qualified').value,
+    NEW_USDA_DATE: document.getElementById('c_new_usda').value,
+    BANNED: document.getElementById('c_banned').value,
+    DECEASED: document.getElementById('c_deceased').value,
+    NOTES: document.getElementById('c_notes').value
   };
   const household = Array.from(document.querySelectorAll('.hh-row')).map(row => ({
     FIRST_NAME: row.querySelector('.hh-first').value,
