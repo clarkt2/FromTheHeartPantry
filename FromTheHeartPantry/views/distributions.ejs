@@ -130,7 +130,6 @@ function renderDistClients(list) {
 
   document.getElementById('distClientRows').innerHTML = sorted.map(c => {
     const fullName = `${c.FIRST_NAME || ''} ${c.LAST_NAME || ''}`.trim();
-    const escapedName = fullName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const count = distCountsByClient[c.CLIENT_NUMBER] || 0;
     const qInfo = queueByClient[Number(c.CLIENT_NUMBER)];
     let queueCell = '<span style="color:#94a3b8;">—</span>';
@@ -140,9 +139,9 @@ function renderDistClients(list) {
       queueCell = `<strong>#${qInfo.queueNumber}</strong> <span style="background:#dcfce7; color:#166534; padding:2px 8px; border-radius:999px; font-size:13px; font-weight:600; margin-left:6px;">Now Serving</span>`;
     }
     return `
-      <tr class="tappable-row" onclick="selectClientForDistribution(${c.CLIENT_NUMBER}, '${escapedName}')">
+      <tr class="tappable-row" data-client-number="${escapeHtml(c.CLIENT_NUMBER)}" data-client-name="${escapeHtml(fullName)}" onclick="selectClientForDistribution(Number(this.dataset.clientNumber), this.dataset.clientName)">
         <td>${queueCell}</td>
-        <td>${c.CLIENT_NUMBER}</td>
+        <td>${escapeHtml(c.CLIENT_NUMBER)}</td>
         <td>${escapeHtml(c.LAST_NAME || '')}</td>
         <td>${escapeHtml(c.FIRST_NAME || '')}</td>
         <td>${count}</td>

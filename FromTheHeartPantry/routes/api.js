@@ -190,6 +190,9 @@ router.get('/db/export/:format', requireAuth, requireGroup('Database_Administrat
   }
 
   if (format === 'dmp') {
+    if (!/^[A-Z0-9_]+$/i.test(String(schema || ''))) {
+      return res.status(500).json({ error: 'Invalid database schema configuration.' });
+    }
     const dumpFileName = `${schema}_${Date.now()}.dmp`;
     const dirName = process.env.OCI_DUMP_DIRECTORY || 'DATA_PUMP_DIR';
     const conn = await db.getConnection();
@@ -253,7 +256,7 @@ router.get('/clients', requireAuth, requireGroup('Client_List', 'Client_List_Adm
     res.json(result.rows);
   } catch (err) {
     console.error('[GET /api/clients Error]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -321,7 +324,7 @@ router.get('/clients/:id', requireAuth, requireGroup('Client_List', 'Client_List
     });
   } catch (err) {
     console.error('[GET /api/clients/:id Error]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -388,7 +391,7 @@ router.post('/clients', requireAuth, requireGroup('Client_List_Administrator'), 
   } catch (err) {
     try { await conn.rollback(); } catch (_) {}
     console.error('[POST /api/clients Error]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   } finally {
     await conn.close();
   }
@@ -463,7 +466,7 @@ router.put('/clients/:id', requireAuth, requireGroup('Client_List_Administrator'
   } catch (err) {
     try { await conn.rollback(); } catch (_) {}
     console.error('[PUT /api/clients/:id Error]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   } finally {
     await conn.close();
   }
@@ -478,7 +481,7 @@ router.delete('/clients/:id', requireAuth, requireGroup('Client_List_Administrat
       return res.status(409).json({ error: 'Cannot delete this client because distribution records exist for them.' });
     }
     console.error('[DELETE /api/clients/:id Error]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -498,7 +501,7 @@ router.get('/assistance/:clientId', requireAuth, requireGroup('Assistance_Provid
     `, { id: Number(req.params.clientId) });
     res.json(result.rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -530,7 +533,7 @@ router.post('/assistance', requireAuth, requireGroup('Assistance_Provided'), asy
         error: 'This assistance record already exists for this date (or the database primary key on ASSISTANCE_PROVIDED needs to include ASSISTANCE_CODE).'
       });
     }
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -571,7 +574,7 @@ router.put('/assistance', requireAuth, requireGroup('Assistance_Provided'), asyn
     `, binds);
     res.json({ success: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -601,7 +604,7 @@ router.delete('/assistance', requireAuth, requireGroup('Assistance_Provided'), a
     const result = await db.execute(`DELETE FROM assistance_provided ${whereSql}`, binds);
     res.json({ success: true, rowsAffected: result.rowsAffected });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -629,7 +632,7 @@ router.get('/distributions', requireAuth, requireGroup('Distributor'), async (re
     });
     res.json(result.rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -677,7 +680,7 @@ router.get('/distributions/:clientId', requireAuth, requireGroup('Distributor'),
 
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -729,7 +732,7 @@ router.get('/item-categories', requireAuth, requireGroup('Items'), async (req, r
     `);
     res.json(result.rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -773,7 +776,7 @@ router.post('/item-categories', requireAuth, requireGroup('Items'), async (req, 
     if (err.errorNum === 1) {
       return res.status(409).json({ error: 'An item category with that name or code already exists.' });
     }
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -810,7 +813,7 @@ router.put('/item-categories/:code', requireAuth, requireGroup('Items'), async (
     if (err.errorNum === 1) {
       return res.status(409).json({ error: 'An item category with that name already exists.' });
     }
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -828,7 +831,7 @@ router.delete('/item-categories/:code', requireAuth, requireGroup('Items'), asyn
     if (err.errorNum === 2292) {
       return res.status(409).json({ error: 'Cannot delete this category because one or more items are assigned to it.' });
     }
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -850,7 +853,7 @@ router.get('/items', requireAuth, requireGroup('Items'), async (req, res) => {
     `);
     res.json(result.rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -884,7 +887,7 @@ router.post('/items', requireAuth, requireGroup('Items'), async (req, res) => {
     });
     res.json({ success: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -912,7 +915,7 @@ router.put('/items/:code', requireAuth, requireGroup('Items'), async (req, res) 
     });
     res.json({ success: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
 });
 
@@ -1107,7 +1110,7 @@ function parseCookieHeader(cookieHeader) {
 function sendQueueError(res, err, logLabel, fallback) {
   const status = err?.statusCode || 500;
   console.error(`[${logLabel} Error]`, err?.message || err);
-  res.status(status).json({ error: err?.message || fallback });
+  res.status(status).json({ error: status >= 500 ? fallback : (err?.message || fallback) });
 }
 
 router.get('/queue', requireAuth, async (req, res) => {
