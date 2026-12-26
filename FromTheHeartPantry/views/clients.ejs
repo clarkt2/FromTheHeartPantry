@@ -51,7 +51,7 @@
         <div><label>Zip Code</label><input type="text" id="c_zip" class="sensitive-field"></div>
         <div><label>County</label><input type="text" id="c_county" class="sensitive-field"></div>
         <div><label>Household Income</label><input type="number" step="0.01" id="c_income" class="sensitive-field"></div>
-        <div><label>Phone Number</label><input type="number" id="c_phone" class="sensitive-field"></div>
+        <div><label>Phone Number</label><input type="tel" id="c_phone" class="sensitive-field" placeholder="(999) 999-9999" maxlength="14" oninput="applyPhoneMask(this)"></div>
         <div><label>Email</label><input type="email" id="c_email" class="sensitive-field"></div>
         <div><label>Photo Release Date</label><input type="date" id="c_photo" class="sensitive-field"></div>
         <div><label>USDA Qualified Date</label><input type="date" id="c_usda_qualified" class="sensitive-field"></div>
@@ -117,7 +117,7 @@ function renderClients(list) {
         <td>${c.CLIENT_NUMBER}</td>
         <td>${escapeAttr(c.LAST_NAME || '')}${flags.join('')}</td>
         <td>${escapeAttr(c.FIRST_NAME || '')}</td>
-        ${IS_ADMIN ? `<td>${escapeAttr(c.CITY || '')}</td><td>${c.PHONE_NUMBER || ''}</td>` : ''}
+        ${IS_ADMIN ? `<td>${escapeAttr(c.CITY || '')}</td><td>${formatPhoneNumber(c.PHONE_NUMBER)}</td>` : ''}
       </tr>
     `;
   }).join('');
@@ -242,7 +242,7 @@ async function viewClient(id) {
       document.getElementById('c_zip').value = c.ZIP_CODE || '';
       document.getElementById('c_county').value = c.COUNTY || '';
       document.getElementById('c_income').value = (c.HOUSEHOLD_INCOME !== null && c.HOUSEHOLD_INCOME !== undefined) ? c.HOUSEHOLD_INCOME : '';
-      document.getElementById('c_phone').value = (c.PHONE_NUMBER !== null && c.PHONE_NUMBER !== undefined) ? c.PHONE_NUMBER : '';
+      document.getElementById('c_phone').value = formatPhoneNumber(c.PHONE_NUMBER);
       document.getElementById('c_email').value = c.EMAIL_ADDRESS || '';
       document.getElementById('c_photo').value = c.PHOTO_RELEASE_DATE_STR || (c.PHOTO_RELEASE_DATE ? c.PHOTO_RELEASE_DATE.split('T')[0] : '');
       document.getElementById('c_usda_qualified').value = c.USDA_QUALIFIED_DATE_STR || (c.USDA_QUALIFIED_DATE ? c.USDA_QUALIFIED_DATE.split('T')[0] : '');
