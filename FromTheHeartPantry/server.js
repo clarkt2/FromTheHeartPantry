@@ -15,7 +15,22 @@ const apiRoutes = require('./routes/api');
 const app = express();
 app.set('trust proxy', 1);
 
-app.use(helmet({ contentSecurityPolicy: false }));
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'"],
+      scriptSrcAttr: ["'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", "data:"],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"]
+    }
+  }
+}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
@@ -23,20 +38,54 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 
+const sessionSecret = process.env.SESSION_SECRET;
+if (!sessionSecret) {
+  console.error('[FATAL] SESSION_SECRET environment variable is required.');
+  process.exit(1);
+}
+
 const SESSION_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 const sessionStore = new OracleSessionStore({ ttlMs: SESSION_MAX_AGE_MS });
 
 app.use(session({
   store: sessionStore,
-  secret: process.env.SESSION_SECRET || 'from-the-heart-pantry-secret',
+  secret: sessionSecret,
   resave: false,
   saveUninitialized: false,
   cookie: {
     httpOnly: true,
+    secure: 'auto',
     sameSite: 'lax',
     maxAge: SESSION_MAX_AGE_MS
   }
 }));
+
+// Same-origin CSRF check on state-changing requests
+app.use((req, res, next) => {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    return next();
+  }
+  const sourceHeader = req.get('Origin') || req.get('Referer');
+  if (!sourceHeader) {
+    return next();
+  }
+  try {
+    const sourceHost = new URL(sourceHeader).host;
+    const expectedHost = req.get('X-Forwarded-Host') || req.get('Host');
+    if (expectedHost && sourceHost !== expectedHost) {
+      if ((req.originalUrl || req.path || '').startsWith('/api/')) {
+        return res.status(403).json({ error: 'Cross-site request blocked.' });
+      }
+      return res.status(403).send('Cross-site request blocked.');
+    }
+  } catch (_) {
+    if ((req.originalUrl || req.path || '').startsWith('/api/')) {
+      return res.status(403).json({ error: 'Invalid request origin.' });
+    }
+    return res.status(403).send('Invalid request origin.');
+  }
+  next();
+});
 
 app.use((req, res, next) => {
   res.locals.env = config.current;
@@ -53,10 +102,12 @@ app.use('/api', apiRoutes);
 app.use((err, req, res, _next) => {
   console.error('[EXPRESS ERROR]', err.stack || err.message || err);
   if (res.headersSent) return;
+  const status = Number(err.status) >= 400 && Number(err.status) < 600 ? Number(err.status) : 500;
+  const message = status >= 500 ? 'Internal server error' : (err.message || 'Request failed');
   if ((req.originalUrl || req.path || '').startsWith('/api/')) {
-    return res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
+    return res.status(status).json({ error: message });
   }
-  res.status(err.status || 500).send('Internal server error');
+  res.status(status).send(message);
 });
 
 process.on('unhandledRejection', (reason) => {

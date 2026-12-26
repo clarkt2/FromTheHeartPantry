@@ -77,13 +77,21 @@ async function init() {
   renderClients(clients);
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function renderClients(list) {
   document.getElementById('clientRows').innerHTML = list.map(c => {
     const fullName = `${c.FIRST_NAME || ''} ${c.LAST_NAME || ''}`.trim();
-    const escapedName = fullName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     return `
-      <tr class="tappable-row" onclick="selectClient(${c.CLIENT_NUMBER}, '${escapedName}')">
-        <td>${c.CLIENT_NUMBER}</td><td>${c.LAST_NAME || ''}</td><td>${c.FIRST_NAME || ''}</td>
+      <tr class="tappable-row" data-client-number="${escapeHtml(c.CLIENT_NUMBER)}" data-client-name="${escapeHtml(fullName)}" onclick="selectClient(Number(this.dataset.clientNumber), this.dataset.clientName)">
+        <td>${escapeHtml(c.CLIENT_NUMBER)}</td><td>${escapeHtml(c.LAST_NAME || '')}</td><td>${escapeHtml(c.FIRST_NAME || '')}</td>
       </tr>
     `;
   }).join('');
@@ -129,9 +137,9 @@ async function loadAssistance() {
       : '';
     return `
       <tr>
-        <td>${r.ASSISTANCE_DATE}</td>
-        <td>${r.ASSISTANCE}</td>
-        <td>${r.ADDITIONAL_ASSISTANCE || ''}</td>
+        <td>${escapeHtml(r.ASSISTANCE_DATE)}</td>
+        <td>${escapeHtml(r.ASSISTANCE)}</td>
+        <td>${escapeHtml(r.ADDITIONAL_ASSISTANCE || '')}</td>
         <td style="display:flex; gap:8px; flex-wrap:wrap;">
           ${distLink}
           <button type="button" class="btn btn-outline" onclick="editAssist(${idx})">Edit</button>
