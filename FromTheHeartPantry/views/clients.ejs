@@ -128,10 +128,18 @@ function calculateAge(birthdayStr) {
   const month = parseInt(parts[1], 10) - 1;
   const day = parseInt(parts[2], 10);
   if (Number.isNaN(year) || Number.isNaN(month) || Number.isNaN(day)) return '';
-  const today = new Date();
-  let age = today.getFullYear() - year;
-  const mDiff = today.getMonth() - month;
-  if (mDiff < 0 || (mDiff === 0 && today.getDate() < day)) {
+  const partsNow = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date());
+  const nowYear = Number(partsNow.find(p => p.type === 'year')?.value);
+  const nowMonth = Number(partsNow.find(p => p.type === 'month')?.value) - 1;
+  const nowDay = Number(partsNow.find(p => p.type === 'day')?.value);
+  let age = nowYear - year;
+  const mDiff = nowMonth - month;
+  if (mDiff < 0 || (mDiff === 0 && nowDay < day)) {
     age--;
   }
   return age >= 0 ? age : '';

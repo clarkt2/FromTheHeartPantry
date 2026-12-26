@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../services/db');
 const { requireAuth, requireGroup } = require('../middleware/auth');
+const { getEasternDateString } = require('../utils/datetime');
 
 router.get('/', (req, res) => res.redirect('/home'));
 
@@ -45,7 +46,7 @@ router.get('/assistance', requireAuth, requireGroup('Assistance_Provided'), asyn
 });
 
 router.get('/distributions', requireAuth, requireGroup('Distributor'), async (req, res) => {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getEasternDateString();
   res.render('distributions', {
     user: req.session.user,
     today
@@ -63,6 +64,7 @@ router.get('/item-categories', requireAuth, requireGroup('Items'), async (req, r
 router.get('/reports', requireAuth, requireGroup('Reports'), async (req, res) => {
   const result = await db.execute(`
     SELECT
+      TO_CHAR(d.distribution_date, 'YYYY-MM-DD') AS dist_date,
       d.distribution_date,
       d.client_number,
       c.first_name || ' ' || c.last_name AS client_name,
@@ -86,7 +88,7 @@ router.get('/users', requireAuth, requireGroup('Manage_User'), (req, res) => {
 });
 
 router.get('/checkin', requireAuth, requireGroup('Checkin_Clients'), (req, res) => {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getEasternDateString();
   res.render('checkin', { user: req.session.user, today });
 });
 
