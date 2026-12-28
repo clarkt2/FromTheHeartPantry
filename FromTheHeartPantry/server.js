@@ -16,6 +16,7 @@ const app = express();
 app.set('trust proxy', 1);
 
 app.use(helmet({
+  referrerPolicy: { policy: 'same-origin' },
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
@@ -65,21 +66,53 @@ app.use((req, res, next) => {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return next();
   }
-  const sourceHeader = req.get('Origin') || req.get('Referer');
+  const originHeader = req.get('Origin');
+  const refererHeader = req.get('Referer');
+  const secFetchSite = (req.get('Sec-Fetch-Site') || '').toLowerCase();
+  const isApi = (req.originalUrl || req.path || '').startsWith('/api/');
+
+  // Prefer Origin when valid; fall back to Referer when Origin is missing or 'null'
+  const sourceHeader = (originHeader && originHeader !== 'null')
+    ? originHeader
+    : ((refererHeader && refererHeader !== 'null') ? refererHeader : null);
+
   if (!sourceHeader) {
+    if (originHeader === 'null' && secFetchSite !== 'same-origin') {
+      console.warn('[CSRF] Blocked null Origin request', {
+        method: req.method,
+        url: req.originalUrl,
+        secFetchSite,
+        host: req.get('Host'),
+        xForwardedHost: req.get('X-Forwarded-Host')
+      });
+      if (isApi) {
+        return res.status(403).json({ error: 'Invalid request origin.' });
+      }
+      return res.status(403).send('Invalid request origin.');
+    }
     return next();
   }
+
   try {
-    const sourceHost = new URL(sourceHeader).host;
-    const expectedHost = req.get('X-Forwarded-Host') || req.get('Host');
+    const sourceHost = new URL(sourceHeader).host.toLowerCase();
+    const expectedHost = (req.get('X-Forwarded-Host') || req.get('Host') || '').split(',')[0].trim().toLowerCase();
     if (expectedHost && sourceHost !== expectedHost) {
-      if ((req.originalUrl || req.path || '').startsWith('/api/')) {
+      if (isApi) {
         return res.status(403).json({ error: 'Cross-site request blocked.' });
       }
       return res.status(403).send('Cross-site request blocked.');
     }
   } catch (_) {
-    if ((req.originalUrl || req.path || '').startsWith('/api/')) {
+    console.warn('[CSRF] Invalid request origin header', {
+      method: req.method,
+      url: req.originalUrl,
+      origin: originHeader,
+      referer: refererHeader,
+      secFetchSite,
+      host: req.get('Host'),
+      xForwardedHost: req.get('X-Forwarded-Host')
+    });
+    if (isApi) {
       return res.status(403).json({ error: 'Invalid request origin.' });
     }
     return res.status(403).send('Invalid request origin.');
