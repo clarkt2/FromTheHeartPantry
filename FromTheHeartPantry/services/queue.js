@@ -27,13 +27,78 @@ const queueCache = {
   nowServing: []
 };
 
+function parsePaperTicket(val) {
+  if (val === null || val === undefined || String(val).trim() === '') {
+    return null;
+  }
+  const num = Number(String(val).trim());
+  if (!Number.isInteger(num) || num < 1) {
+    const err = new Error('Paper ticket must be a positive whole number.');
+    err.statusCode = 400;
+    throw err;
+  }
+  return num;
+}
+
+async function clearDuplicatePaperTickets(conn, dateStr, ticketNum, auditUser, exclude = {}) {
+  if (ticketNum === null || ticketNum === undefined) return [];
+  const targetDate = normalizeDateStr(dateStr);
+  const binds = {
+    target_date: targetDate,
+    paper_ticket: ticketNum
+  };
+  let excludeSql = '';
+  if (exclude.client_number !== undefined && exclude.client_number !== null && exclude.assistance_code !== undefined && exclude.assistance_code !== null) {
+    if (exclude.original_date && normalizeDateStr(exclude.original_date) === targetDate) {
+      excludeSql = ` AND NOT (client_number = :ex_client AND assistance_code = :ex_code)`;
+      binds.ex_client = Number(exclude.client_number);
+      binds.ex_code = Number(exclude.assistance_code);
+    } else if (!exclude.original_date) {
+      excludeSql = ` AND NOT (client_number = :ex_client AND assistance_code = :ex_code)`;
+      binds.ex_client = Number(exclude.client_number);
+      binds.ex_code = Number(exclude.assistance_code);
+    }
+  }
+
+  const dupRes = await conn.execute(`
+    SELECT client_number, assistance_code
+    FROM assistance_provided
+    WHERE TRUNC(assistance_date) = TO_DATE(:target_date, 'YYYY-MM-DD')
+      AND paper_ticket = :paper_ticket
+      ${excludeSql}
+  `, binds);
+
+  if (dupRes.rows.length > 0) {
+    await conn.execute(`
+      UPDATE assistance_provided
+      SET paper_ticket = NULL,
+          modified_by = :audit_user,
+          modified_at = SYSTIMESTAMP
+      WHERE TRUNC(assistance_date) = TO_DATE(:target_date, 'YYYY-MM-DD')
+        AND paper_ticket = :paper_ticket
+        ${excludeSql}
+    `, {
+      ...binds,
+      audit_user: auditUser || null
+    });
+  }
+
+  return dupRes.rows.map(r => ({
+    client_number: Number(r.CLIENT_NUMBER),
+    assistance_code: Number(r.ASSISTANCE_CODE)
+  }));
+}
+
 function mapQueueRow(row) {
   const firstName = row.FIRST_NAME || '';
   const lastName = row.LAST_NAME || '';
+  const rawTicket = row.PAPER_TICKET;
+  const paperTicket = rawTicket === null || rawTicket === undefined ? null : Number(rawTicket);
   return {
     QUEUE_ID: row.QUEUE_ID,
     QUEUE_DATE: row.QUEUE_DATE,
     QUEUE_NUMBER: Number(row.QUEUE_NUMBER),
+    PAPER_TICKET: paperTicket,
     CLIENT_NUMBER: Number(row.CLIENT_NUMBER),
     FIRST_NAME: firstName,
     LAST_NAME: lastName,
@@ -46,9 +111,24 @@ function mapQueueRow(row) {
   };
 }
 
+function compareQueueEntries(a, b) {
+  const aHas = a.PAPER_TICKET !== null && a.PAPER_TICKET !== undefined;
+  const bHas = b.PAPER_TICKET !== null && b.PAPER_TICKET !== undefined;
+  if (aHas && bHas) {
+    if (a.PAPER_TICKET !== b.PAPER_TICKET) return a.PAPER_TICKET - b.PAPER_TICKET;
+  } else if (aHas && !bHas) {
+    return -1;
+  } else if (!aHas && bHas) {
+    return 1;
+  }
+  const qDiff = (a.QUEUE_NUMBER || 0) - (b.QUEUE_NUMBER || 0);
+  if (qDiff !== 0) return qDiff;
+  return (a.CLIENT_NUMBER || 0) - (b.CLIENT_NUMBER || 0);
+}
+
 function sortQueueLists() {
-  queueCache.waiting.sort((a, b) => a.QUEUE_NUMBER - b.QUEUE_NUMBER);
-  queueCache.nowServing.sort((a, b) => a.QUEUE_NUMBER - b.QUEUE_NUMBER);
+  queueCache.waiting.sort(compareQueueEntries);
+  queueCache.nowServing.sort(compareQueueEntries);
 }
 
 function cloneState() {
@@ -65,6 +145,14 @@ function markCacheDirty() {
   queueCache.nowServing = [];
 }
 
+async function reloadQueueIfLoaded(dateStr) {
+  const targetDate = normalizeDateStr(dateStr);
+  if (queueCache.loaded && queueCache.date === targetDate) {
+    return reloadQueue(targetDate);
+  }
+  return null;
+}
+
 async function reloadQueue(dateStr) {
   const targetDate = normalizeDateStr(dateStr);
   const result = await db.execute(`
@@ -72,6 +160,7 @@ async function reloadQueue(dateStr) {
       q.queue_id,
       TO_CHAR(q.queue_date, 'YYYY-MM-DD') AS queue_date,
       q.queue_number,
+      ap.paper_ticket,
       q.client_number,
       q.status,
       q.checked_in_by,
@@ -82,11 +171,15 @@ async function reloadQueue(dateStr) {
       c.last_name
     FROM client_queue q
     JOIN clients c ON q.client_number = c.client_number
+    LEFT JOIN assistance_provided ap
+      ON ap.client_number = q.client_number
+      AND TRUNC(ap.assistance_date) = TRUNC(q.queue_date)
+      AND ap.assistance_code = 10
     WHERE TRUNC(q.queue_date) = TO_DATE(:queue_date, 'YYYY-MM-DD')
       AND q.status IN ('WAITING', 'SERVING')
       AND NVL(c.banned, 'N') = 'N'
       AND NVL(c.deceased, 'N') = 'N'
-    ORDER BY q.queue_number ASC
+    ORDER BY ap.paper_ticket ASC NULLS LAST, q.queue_number ASC
   `, { queue_date: targetDate });
 
   const waiting = [];
@@ -167,7 +260,7 @@ async function checkInClient(clientNumber, auditUser, dateStr) {
     if (existingRes.rows.length > 0) {
       const existing = existingRes.rows[0];
       const err = new Error(
-        `Client #${clientNum} is already ${existing.STATUS === 'SERVING' ? 'being served' : 'checked in'} (#${existing.QUEUE_NUMBER} in line).`
+        `Client #${clientNum} is already ${existing.STATUS === 'SERVING' ? 'being served' : 'checked in'}.`
       );
       err.statusCode = 409;
       throw err;
@@ -179,6 +272,62 @@ async function checkInClient(clientNumber, auditUser, dateStr) {
       WHERE TRUNC(queue_date) = TO_DATE(:queue_date, 'YYYY-MM-DD')
     `, { queue_date: targetDate });
     const nextNum = Number(maxRes.rows[0].NEXT_NUM);
+
+    // Check if client already has a Food assistance record with a paper ticket for this day
+    const existingAssistRes = await conn.execute(`
+      SELECT paper_ticket
+      FROM assistance_provided
+      WHERE client_number = :client_number
+        AND TRUNC(assistance_date) = TO_DATE(:queue_date, 'YYYY-MM-DD')
+        AND assistance_code = 10
+    `, {
+      client_number: clientNum,
+      queue_date: targetDate
+    });
+
+    let paperTicket;
+    if (existingAssistRes.rows.length > 0 && existingAssistRes.rows[0].PAPER_TICKET !== null && existingAssistRes.rows[0].PAPER_TICKET !== undefined) {
+      paperTicket = Number(existingAssistRes.rows[0].PAPER_TICKET);
+    } else {
+      const maxTicketRes = await conn.execute(`
+        SELECT NVL(MAX(paper_ticket), 0) + 1 AS next_ticket
+        FROM assistance_provided
+        WHERE TRUNC(assistance_date) = TO_DATE(:queue_date, 'YYYY-MM-DD')
+      `, { queue_date: targetDate });
+      paperTicket = Number(maxTicketRes.rows[0].NEXT_TICKET);
+
+      if (existingAssistRes.rows.length > 0) {
+        await conn.execute(`
+          UPDATE assistance_provided
+          SET paper_ticket = :paper_ticket,
+              modified_by = :audit_user,
+              modified_at = SYSTIMESTAMP
+          WHERE client_number = :client_number
+            AND TRUNC(assistance_date) = TO_DATE(:queue_date, 'YYYY-MM-DD')
+            AND assistance_code = 10
+        `, {
+          paper_ticket: paperTicket,
+          audit_user: auditUser || null,
+          client_number: clientNum,
+          queue_date: targetDate
+        });
+      } else {
+        await conn.execute(`
+          INSERT INTO assistance_provided (
+            client_number, assistance_date, assistance_code, additional_assistance, paper_ticket,
+            created_by, created_at, modified_by, modified_at
+          ) VALUES (
+            :client_number, TO_DATE(:queue_date, 'YYYY-MM-DD'), 10, NULL, :paper_ticket,
+            :audit_user, SYSTIMESTAMP, :audit_user, SYSTIMESTAMP
+          )
+        `, {
+          client_number: clientNum,
+          queue_date: targetDate,
+          paper_ticket: paperTicket,
+          audit_user: auditUser || null
+        });
+      }
+    }
 
     await conn.execute(`
       INSERT INTO client_queue (
@@ -210,6 +359,7 @@ async function checkInClient(clientNumber, auditUser, dateStr) {
         queueCache.waiting.push({
           QUEUE_DATE: targetDate,
           QUEUE_NUMBER: nextNum,
+          PAPER_TICKET: paperTicket,
           CLIENT_NUMBER: clientNum,
           FIRST_NAME: client.FIRST_NAME || '',
           LAST_NAME: client.LAST_NAME || '',
@@ -232,7 +382,75 @@ async function checkInClient(clientNumber, auditUser, dateStr) {
       client_number: clientNum,
       queue_date: targetDate,
       queue_number: nextNum,
+      paper_ticket: paperTicket,
       state: cloneState()
+    };
+  } catch (err) {
+    try { await conn.rollback(); } catch (_) {}
+    if (!err.statusCode) {
+      markCacheDirty();
+    }
+    throw err;
+  } finally {
+    await conn.close();
+  }
+}
+
+async function updatePaperTicket(clientNumber, paperTicketVal, auditUser, dateStr) {
+  const clientNum = Number(clientNumber);
+  const targetDate = normalizeDateStr(dateStr);
+  if (!Number.isFinite(clientNum)) {
+    const err = new Error('Invalid client number.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const ticketNum = parsePaperTicket(paperTicketVal);
+
+  const conn = await db.getConnection();
+  try {
+    const cleared = await clearDuplicatePaperTickets(conn, targetDate, ticketNum, auditUser, {
+      client_number: clientNum,
+      assistance_code: 10
+    });
+
+    await conn.execute(`
+      MERGE INTO assistance_provided ap
+      USING DUAL
+      ON (
+        ap.client_number = :client_number
+        AND TRUNC(ap.assistance_date) = TO_DATE(:queue_date, 'YYYY-MM-DD')
+        AND ap.assistance_code = 10
+      )
+      WHEN MATCHED THEN
+        UPDATE SET
+          ap.paper_ticket = :paper_ticket,
+          ap.modified_by = :audit_user,
+          ap.modified_at = SYSTIMESTAMP
+      WHEN NOT MATCHED THEN
+        INSERT (
+          client_number, assistance_date, assistance_code, additional_assistance, paper_ticket,
+          created_by, created_at, modified_by, modified_at
+        ) VALUES (
+          :client_number, TO_DATE(:queue_date, 'YYYY-MM-DD'), 10, NULL, :paper_ticket,
+          :audit_user, SYSTIMESTAMP, :audit_user, SYSTIMESTAMP
+        )
+    `, {
+      client_number: clientNum,
+      queue_date: targetDate,
+      paper_ticket: ticketNum,
+      audit_user: auditUser || null
+    });
+
+    await conn.commit();
+
+    const state = await reloadQueue(targetDate);
+    return {
+      success: true,
+      client_number: clientNum,
+      queue_date: targetDate,
+      paper_ticket: ticketNum,
+      cleared,
+      state
     };
   } catch (err) {
     try { await conn.rollback(); } catch (_) {}
@@ -532,9 +750,13 @@ async function authorizeStatusScreen(pairingCode, auditUser, screenLabel) {
 
 module.exports = {
   normalizeDateStr,
+  parsePaperTicket,
+  clearDuplicatePaperTickets,
   reloadQueue,
+  reloadQueueIfLoaded,
   getQueueState,
   checkInClient,
+  updatePaperTicket,
   startServingClient,
   completeServingClient,
   removeWaitingClient,

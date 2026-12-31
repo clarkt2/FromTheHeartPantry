@@ -494,7 +494,8 @@ router.get('/assistance/:clientId', requireAuth, requireGroup('Assistance_Provid
         TO_CHAR(ap.assistance_date, 'YYYY-MM-DD') AS assistance_date,
         ap.assistance_code,
         at.assistance,
-        ap.additional_assistance
+        ap.additional_assistance,
+        ap.paper_ticket
       FROM assistance_provided ap
       JOIN assistance_types at ON ap.assistance_code = at.assistance_code
       WHERE ap.client_number = :id
@@ -507,16 +508,19 @@ router.get('/assistance/:clientId', requireAuth, requireGroup('Assistance_Provid
 });
 
 router.post('/assistance', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
+  const conn = await db.getConnection();
   try {
-    const { client_number, assistance_date, assistance_code, additional_assistance } = req.body;
+    const { client_number, assistance_date, assistance_code, additional_assistance, paper_ticket } = req.body;
     const auditUser = getAuditUser(req);
-    await db.execute(`
+    const ticketNum = queueService.parsePaperTicket(paper_ticket);
+    const cleared = await queueService.clearDuplicatePaperTickets(conn, assistance_date, ticketNum, auditUser);
+    await conn.execute(`
       INSERT INTO assistance_provided (
-        client_number, assistance_date, assistance_code, additional_assistance,
+        client_number, assistance_date, assistance_code, additional_assistance, paper_ticket,
         created_by, created_at, modified_by, modified_at
       )
       VALUES (
-        :client_number, TO_DATE(:assistance_date, 'YYYY-MM-DD'), :assistance_code, :additional_assistance,
+        :client_number, TO_DATE(:assistance_date, 'YYYY-MM-DD'), :assistance_code, :additional_assistance, :paper_ticket,
         :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
       )
     `, {
@@ -524,21 +528,31 @@ router.post('/assistance', requireAuth, requireGroup('Assistance_Provided'), asy
       assistance_date,
       assistance_code: Number(assistance_code),
       additional_assistance: additional_assistance || null,
+      paper_ticket: ticketNum,
       created_by: auditUser,
       modified_by: auditUser
     });
-    res.json({ success: true });
+    await conn.commit();
+    await queueService.reloadQueueIfLoaded(assistance_date);
+    res.json({ success: true, paper_ticket: ticketNum, cleared });
   } catch (err) {
+    try { await conn.rollback(); } catch (_) {}
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
     if (err.errorNum === 1) {
       return res.status(409).json({
         error: 'This assistance record already exists for this date (or the database primary key on ASSISTANCE_PROVIDED needs to include ASSISTANCE_CODE).'
       });
     }
     res.status(500).json({ error: 'An internal server error occurred.' });
+  } finally {
+    await conn.close();
   }
 });
 
 router.put('/assistance', requireAuth, requireGroup('Assistance_Provided'), async (req, res) => {
+  const conn = await db.getConnection();
   try {
     const {
       client_number,
@@ -546,15 +560,24 @@ router.put('/assistance', requireAuth, requireGroup('Assistance_Provided'), asyn
       original_code,
       assistance_date,
       assistance_code,
-      additional_assistance
+      additional_assistance,
+      paper_ticket
     } = req.body;
+    const auditUser = getAuditUser(req);
+    const ticketNum = queueService.parsePaperTicket(paper_ticket);
+    const cleared = await queueService.clearDuplicatePaperTickets(conn, assistance_date, ticketNum, auditUser, {
+      client_number: Number(client_number),
+      assistance_code: original_code !== undefined && original_code !== null && original_code !== '' ? Number(original_code) : Number(assistance_code),
+      original_date
+    });
     const binds = {
       client_number: Number(client_number),
       original_date,
       assistance_date,
       assistance_code: Number(assistance_code),
       additional_assistance: additional_assistance || null,
-      modified_by: getAuditUser(req)
+      paper_ticket: ticketNum,
+      modified_by: auditUser
     };
     let whereSql = `
       WHERE client_number = :client_number
@@ -564,18 +587,30 @@ router.put('/assistance', requireAuth, requireGroup('Assistance_Provided'), asyn
       whereSql += ` AND assistance_code = :original_code`;
       binds.original_code = Number(original_code);
     }
-    await db.execute(`
+    await conn.execute(`
       UPDATE assistance_provided
       SET assistance_date = TO_DATE(:assistance_date, 'YYYY-MM-DD'),
           assistance_code = :assistance_code,
           additional_assistance = :additional_assistance,
+          paper_ticket = :paper_ticket,
           modified_by = :modified_by,
           modified_at = SYSTIMESTAMP
       ${whereSql}
     `, binds);
-    res.json({ success: true });
+    await conn.commit();
+    await queueService.reloadQueueIfLoaded(original_date);
+    if (assistance_date && assistance_date !== original_date) {
+      await queueService.reloadQueueIfLoaded(assistance_date);
+    }
+    res.json({ success: true, paper_ticket: ticketNum, cleared });
   } catch (err) {
+    try { await conn.rollback(); } catch (_) {}
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
     res.status(500).json({ error: 'An internal server error occurred.' });
+  } finally {
+    await conn.close();
   }
 });
 
@@ -603,6 +638,7 @@ router.delete('/assistance', requireAuth, requireGroup('Assistance_Provided'), a
     }
 
     const result = await db.execute(`DELETE FROM assistance_provided ${whereSql}`, binds);
+    await queueService.reloadQueueIfLoaded(assistance_date);
     res.json({ success: true, rowsAffected: result.rowsAffected });
   } catch (err) {
     res.status(500).json({ error: 'An internal server error occurred.' });
@@ -1190,6 +1226,17 @@ router.post('/checkin', requireAuth, requireGroup('Checkin_Clients'), async (req
     res.status(201).json(result);
   } catch (err) {
     sendQueueError(res, err, 'POST /api/checkin', 'Failed to check in client.');
+  }
+});
+
+router.put('/checkin/:clientNumber/ticket', requireAuth, requireGroup('Checkin_Clients'), async (req, res) => {
+  try {
+    const { paper_ticket, queue_date } = req.body || {};
+    const auditUser = getAuditUser(req);
+    const result = await queueService.updatePaperTicket(req.params.clientNumber, paper_ticket, auditUser, queue_date);
+    res.json(result);
+  } catch (err) {
+    sendQueueError(res, err, 'PUT /api/checkin/:clientNumber/ticket', 'Failed to update paper ticket.');
   }
 });
 

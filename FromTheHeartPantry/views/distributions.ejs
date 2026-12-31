@@ -81,10 +81,18 @@ async function fetchQueue() {
   if (!res.ok) return;
   const state = await res.json();
   for (const w of state.waiting || []) {
-    queueByClient[Number(w.CLIENT_NUMBER)] = { status: 'WAITING', queueNumber: Number(w.QUEUE_NUMBER) };
+    queueByClient[Number(w.CLIENT_NUMBER)] = {
+      status: 'WAITING',
+      paperTicket: w.PAPER_TICKET === null || w.PAPER_TICKET === undefined ? null : Number(w.PAPER_TICKET),
+      queueNumber: Number(w.QUEUE_NUMBER)
+    };
   }
   for (const s of state.nowServing || []) {
-    queueByClient[Number(s.CLIENT_NUMBER)] = { status: 'SERVING', queueNumber: Number(s.QUEUE_NUMBER) };
+    queueByClient[Number(s.CLIENT_NUMBER)] = {
+      status: 'SERVING',
+      paperTicket: s.PAPER_TICKET === null || s.PAPER_TICKET === undefined ? null : Number(s.PAPER_TICKET),
+      queueNumber: Number(s.QUEUE_NUMBER)
+    };
   }
 }
 
@@ -121,6 +129,11 @@ function renderDistClients(list) {
     if (aChecked && !bChecked) return -1;
     if (!aChecked && bChecked) return 1;
     if (aChecked && bChecked) {
+      const aHas = qa.paperTicket !== null;
+      const bHas = qb.paperTicket !== null;
+      if (aHas && bHas && qa.paperTicket !== qb.paperTicket) return qa.paperTicket - qb.paperTicket;
+      if (aHas && !bHas) return -1;
+      if (!aHas && bHas) return 1;
       if (qa.queueNumber !== qb.queueNumber) return qa.queueNumber - qb.queueNumber;
     }
     const lastCmp = String(a.LAST_NAME || '').localeCompare(String(b.LAST_NAME || ''), undefined, { sensitivity: 'base' });
@@ -134,9 +147,11 @@ function renderDistClients(list) {
     const qInfo = queueByClient[Number(c.CLIENT_NUMBER)];
     let queueCell = '<span style="color:#94a3b8;">—</span>';
     if (qInfo?.status === 'WAITING') {
-      queueCell = `<strong>#${qInfo.queueNumber}</strong> <span style="background:#dbeafe; color:#1e40af; padding:2px 8px; border-radius:999px; font-size:13px; font-weight:600; margin-left:6px;">Waiting</span>`;
+      const ticketHtml = qInfo.paperTicket !== null ? `<strong>#${qInfo.paperTicket}</strong>` : '<strong style="color:#64748b;">—</strong>';
+      queueCell = `${ticketHtml} <span style="background:#dbeafe; color:#1e40af; padding:2px 8px; border-radius:999px; font-size:13px; font-weight:600; margin-left:6px;">Waiting</span>`;
     } else if (qInfo?.status === 'SERVING') {
-      queueCell = `<strong>#${qInfo.queueNumber}</strong> <span style="background:#dcfce7; color:#166534; padding:2px 8px; border-radius:999px; font-size:13px; font-weight:600; margin-left:6px;">Now Serving</span>`;
+      const ticketHtml = qInfo.paperTicket !== null ? `<strong>#${qInfo.paperTicket}</strong>` : '<strong style="color:#64748b;">—</strong>';
+      queueCell = `${ticketHtml} <span style="background:#dcfce7; color:#166534; padding:2px 8px; border-radius:999px; font-size:13px; font-weight:600; margin-left:6px;">Now Serving</span>`;
     }
     return `
       <tr class="tappable-row" data-client-number="${escapeHtml(c.CLIENT_NUMBER)}" data-client-name="${escapeHtml(fullName)}" onclick="selectClientForDistribution(Number(this.dataset.clientNumber), this.dataset.clientName)">

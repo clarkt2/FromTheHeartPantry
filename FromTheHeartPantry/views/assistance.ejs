@@ -40,6 +40,10 @@
         </select>
       </div>
       <div>
+        <label>Paper Ticket</label>
+        <input type="number" min="1" step="1" id="assistPaperTicket" placeholder="Optional">
+      </div>
+      <div>
         <label>Additional Details</label>
         <input type="text" id="assistNotes" placeholder="Optional notes...">
       </div>
@@ -56,7 +60,8 @@
         <tr>
           <th onclick="sortTable('assistTable', 0)">Date</th>
           <th onclick="sortTable('assistTable', 1)">Type</th>
-          <th onclick="sortTable('assistTable', 2)">Additional Assistance</th>
+          <th onclick="sortTable('assistTable', 2, true)">Paper Ticket</th>
+          <th onclick="sortTable('assistTable', 3)">Additional Assistance</th>
           <th>Actions</th>
         </tr>
       </thead>
@@ -105,6 +110,7 @@ function filterClients() {
 function resetAssistForm() {
   document.getElementById('editOriginalDate').value = '';
   document.getElementById('editOriginalCode').value = '';
+  document.getElementById('assistPaperTicket').value = '';
   document.getElementById('assistNotes').value = '';
   document.getElementById('assistSubmitBtn').innerText = 'Add Assistance';
   document.getElementById('assistCancelBtn').style.display = 'none';
@@ -139,6 +145,7 @@ async function loadAssistance() {
       <tr>
         <td>${escapeHtml(r.ASSISTANCE_DATE)}</td>
         <td>${escapeHtml(r.ASSISTANCE)}</td>
+        <td>${r.PAPER_TICKET !== null && r.PAPER_TICKET !== undefined ? escapeHtml(r.PAPER_TICKET) : ''}</td>
         <td>${escapeHtml(r.ADDITIONAL_ASSISTANCE || '')}</td>
         <td style="display:flex; gap:8px; flex-wrap:wrap;">
           ${distLink}
@@ -157,6 +164,7 @@ function editAssist(idx) {
   document.getElementById('editOriginalCode').value = r.ASSISTANCE_CODE;
   document.getElementById('assistDate').value = r.ASSISTANCE_DATE;
   document.getElementById('assistCode').value = r.ASSISTANCE_CODE;
+  document.getElementById('assistPaperTicket').value = r.PAPER_TICKET !== null && r.PAPER_TICKET !== undefined ? r.PAPER_TICKET : '';
   document.getElementById('assistNotes').value = r.ADDITIONAL_ASSISTANCE || '';
   document.getElementById('assistSubmitBtn').innerText = 'Update Record';
   document.getElementById('assistCancelBtn').style.display = 'inline-flex';
@@ -172,6 +180,7 @@ async function saveAssistance(e) {
     original_code,
     assistance_date: document.getElementById('assistDate').value,
     assistance_code: document.getElementById('assistCode').value,
+    paper_ticket: document.getElementById('assistPaperTicket').value.trim() === '' ? null : document.getElementById('assistPaperTicket').value.trim(),
     additional_assistance: document.getElementById('assistNotes').value
   };
   const res = await fetch('/api/assistance', {
@@ -179,10 +188,14 @@ async function saveAssistance(e) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    alert(err.error || 'Failed to save assistance record.');
+    alert(data.error || 'Failed to save assistance record.');
     return;
+  }
+  if (Array.isArray(data.cleared) && data.cleared.length > 0) {
+    const movedFrom = data.cleared.map(c => `#${c.client_number}`).join(', ');
+    alert(`Paper ticket #${data.paper_ticket} was reassigned from client ${movedFrom} (their ticket has been cleared).`);
   }
   resetAssistForm();
   loadAssistance();
