@@ -7,6 +7,9 @@ const db = require('./services/db');
 const queueService = require('./services/queue');
 const OracleSessionStore = require('./services/oracle-session-store');
 const { EASTERN_TIMEZONE, getEasternDateString, formatEasternDateTime } = require('./utils/datetime');
+const { getAppVersion } = require('./utils/version');
+
+const appVersion = getAppVersion(config.current.name);
 
 const authRoutes = require('./routes/auth');
 const pageRoutes = require('./routes/pages');
@@ -122,6 +125,7 @@ app.use((req, res, next) => {
 
 app.use((req, res, next) => {
   res.locals.env = config.current;
+  res.locals.appVersion = appVersion;
   res.locals.EASTERN_TIMEZONE = EASTERN_TIMEZONE;
   res.locals.getEasternDateString = getEasternDateString;
   res.locals.formatEasternDateTime = formatEasternDateTime;
