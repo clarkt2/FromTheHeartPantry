@@ -687,41 +687,92 @@ router.get('/distributions/:clientId', requireAuth, requireGroup('Distributor'),
 
 router.post('/distributions/toggle', requireAuth, requireGroup('Distributor'), async (req, res) => {
   const { client_number, item_code, distribution_date, checked } = req.body;
+  const clientNum = Number(client_number);
+  const itemCode = Number(item_code);
+  const distDate = normalizeDateInput(distribution_date);
+
+  if (!Number.isFinite(clientNum) || !Number.isFinite(itemCode) || !distDate) {
+    return res.status(400).json({ error: 'Invalid client number, item code, or distribution date.' });
+  }
+
   if (checked) {
     const auditUser = getAuditUser(req);
-    await db.execute(`
-      MERGE INTO distributions d
-      USING DUAL
-      ON (d.client_number = :client_number AND d.item_code = :item_code AND TRUNC(d.distribution_date) = TO_DATE(:distribution_date, 'YYYY-MM-DD'))
-      WHEN NOT MATCHED THEN
-        INSERT (
-          client_number, item_code, distribution_date,
-          created_by, created_at, modified_by, modified_at
+    const conn = await db.getConnection();
+    try {
+      await conn.execute(`
+        MERGE INTO distributions d
+        USING DUAL
+        ON (d.client_number = :client_number AND d.item_code = :item_code AND TRUNC(d.distribution_date) = TO_DATE(:distribution_date, 'YYYY-MM-DD'))
+        WHEN NOT MATCHED THEN
+          INSERT (
+            client_number, item_code, distribution_date,
+            created_by, created_at, modified_by, modified_at
+          )
+          VALUES (
+            :client_number, :item_code, TO_DATE(:distribution_date, 'YYYY-MM-DD'),
+            :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
+          )
+      `, {
+        client_number: clientNum,
+        item_code: itemCode,
+        distribution_date: distDate,
+        created_by: auditUser,
+        modified_by: auditUser
+      });
+
+      // Ensure a Food assistance record (assistance_code = 10) exists for this client and date
+      await conn.execute(`
+        MERGE INTO assistance_provided ap
+        USING DUAL
+        ON (
+          ap.client_number = :client_number
+          AND TRUNC(ap.assistance_date) = TO_DATE(:distribution_date, 'YYYY-MM-DD')
+          AND ap.assistance_code = 10
         )
-        VALUES (
-          :client_number, :item_code, TO_DATE(:distribution_date, 'YYYY-MM-DD'),
-          :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
-        )
-    `, {
-      client_number: Number(client_number),
-      item_code: Number(item_code),
-      distribution_date,
-      created_by: auditUser,
-      modified_by: auditUser
-    });
-  } else {
+        WHEN NOT MATCHED THEN
+          INSERT (
+            client_number, assistance_date, assistance_code, additional_assistance,
+            created_by, created_at, modified_by, modified_at
+          )
+          VALUES (
+            :client_number, TO_DATE(:distribution_date, 'YYYY-MM-DD'), 10, NULL,
+            :created_by, SYSTIMESTAMP, :modified_by, SYSTIMESTAMP
+          )
+      `, {
+        client_number: clientNum,
+        distribution_date: distDate,
+        created_by: auditUser,
+        modified_by: auditUser
+      });
+
+      await conn.commit();
+      res.json({ success: true });
+    } catch (err) {
+      try { await conn.rollback(); } catch (_) {}
+      console.error('[POST /api/distributions/toggle Error]', err);
+      res.status(500).json({ error: 'An internal server error occurred.' });
+    } finally {
+      await conn.close();
+    }
+    return;
+  }
+
+  try {
     await db.execute(`
       DELETE FROM distributions
       WHERE client_number = :client_number
         AND item_code = :item_code
         AND TRUNC(distribution_date) = TO_DATE(:distribution_date, 'YYYY-MM-DD')
     `, {
-      client_number: Number(client_number),
-      item_code: Number(item_code),
-      distribution_date
+      client_number: clientNum,
+      item_code: itemCode,
+      distribution_date: distDate
     });
+    res.json({ success: true });
+  } catch (err) {
+    console.error('[POST /api/distributions/toggle Error]', err);
+    res.status(500).json({ error: 'An internal server error occurred.' });
   }
-  res.json({ success: true });
 });
 
 router.get('/item-categories', requireAuth, requireGroup('Items'), async (req, res) => {
