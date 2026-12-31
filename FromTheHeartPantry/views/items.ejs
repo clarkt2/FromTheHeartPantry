@@ -19,11 +19,10 @@
   <table id="itemsTable">
     <thead>
       <tr>
-        <th onclick="sortTable('itemsTable', 0, true)">Code</th>
-        <th onclick="sortTable('itemsTable', 1)">Item</th>
-        <th onclick="sortTable('itemsTable', 2)">Category</th>
-        <th onclick="sortTable('itemsTable', 3, true)">Sequence</th>
-        <th onclick="sortTable('itemsTable', 4, true)">Available</th>
+        <th onclick="sortTable('itemsTable', 0)">Item</th>
+        <th onclick="sortTable('itemsTable', 1)">Category</th>
+        <th onclick="sortTable('itemsTable', 2, true)">Sequence</th>
+        <th onclick="sortTable('itemsTable', 3, true)">Available</th>
         <th>Actions</th>
       </tr>
     </thead>
@@ -65,7 +64,6 @@ async function loadItems() {
 
   document.getElementById('itemsBody').innerHTML = items.map(i => `
     <tr id="item-row-${i.ITEM_CODE}">
-      <td>${i.ITEM_CODE}</td>
       <td><input type="text" value="${escapeHtml(i.ITEM)}" class="ed-name" style="min-width:180px;"></td>
       <td><select class="ed-category" style="min-width:150px;">${buildCategoryOptions(i.ITEM_CATEGORY_CODE)}</select></td>
       <td><input type="number" value="${i.SEQUENCE}" class="ed-seq" style="width:110px;"></td>
