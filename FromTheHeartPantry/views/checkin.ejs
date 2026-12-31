@@ -3,7 +3,7 @@
   <h1 style="margin:0;">Client Check-In</h1>
   <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
     <label for="checkinDate" style="font-weight:600; white-space:nowrap;">Date:</label>
-    <input type="date" id="checkinDate" value="<%= today %>" onchange="refreshQueue()" style="width:auto;">
+    <input type="date" id="checkinDate" value="<%= today %>" onchange="refreshQueue(true)" style="width:auto;">
     <a href="/status" target="_blank" rel="noopener noreferrer" class="btn btn-outline">Open Status Screen</a>
   </div>
 </div>
@@ -24,8 +24,9 @@
 
 <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:16px; margin-bottom:24px;">
   <div style="background:#fff; padding:16px; border-radius:12px; border:1px solid #cbd5e1;">
-    <div style="display:flex; justify-content:space-between; align-items:center;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
       <h2 style="margin:0; font-size:20px; color:var(--primary);">Waiting for Distribution (<span id="waitingCount">0</span>)</h2>
+      <span id="refreshPausedBadge" style="display:none; font-size:12px; font-weight:600; color:#92400e; background:#fef3c7; padding:3px 8px; border-radius:999px;">Auto-refresh paused</span>
     </div>
     <div class="table-wrap" style="margin-top:10px;">
       <table id="waitingTable">
@@ -131,7 +132,32 @@ async function initCheckin() {
   filterCheckinClients();
 }
 
-async function refreshQueue() {
+function isEditingTicket() {
+  const active = document.activeElement;
+  if (active && active.classList && active.classList.contains('ticket-input')) {
+    return true;
+  }
+  const inputs = document.querySelectorAll('.ticket-input');
+  for (const input of inputs) {
+    if (input.value.trim() !== String(input.dataset.original ?? '')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function updateRefreshPausedBadge() {
+  const badge = document.getElementById('refreshPausedBadge');
+  if (badge) {
+    badge.style.display = isEditingTicket() ? 'inline-block' : 'none';
+  }
+}
+
+async function refreshQueue(force = false) {
+  if (!force && isEditingTicket()) {
+    updateRefreshPausedBadge();
+    return;
+  }
   const date = document.getElementById('checkinDate').value;
   const res = await fetch(`/api/queue?date=${encodeURIComponent(date)}`);
   if (!res.ok) {
@@ -139,7 +165,12 @@ async function refreshQueue() {
     showMsg(err.error || 'Failed to load queue.', true);
     return;
   }
-  queueState = await res.json();
+  const data = await res.json();
+  if (!force && isEditingTicket()) {
+    updateRefreshPausedBadge();
+    return;
+  }
+  queueState = data;
   renderQueuePanels();
   filterCheckinClients();
 }
@@ -158,7 +189,7 @@ function renderQueuePanels() {
       <tr>
         <td>
           <div style="display:flex; gap:6px; align-items:center;">
-            <input type="number" min="1" step="1" id="ticket-waiting-${w.CLIENT_NUMBER}" value="${w.PAPER_TICKET ?? ''}" placeholder="—" style="width:72px; padding:6px 8px; min-height:38px; font-weight:700;" onkeydown="if(event.key==='Enter'){event.preventDefault(); savePaperTicket(${w.CLIENT_NUMBER}, 'ticket-waiting-${w.CLIENT_NUMBER}', this.nextElementSibling);}">
+            <input type="number" min="1" step="1" class="ticket-input" data-original="${w.PAPER_TICKET ?? ''}" id="ticket-waiting-${w.CLIENT_NUMBER}" value="${w.PAPER_TICKET ?? ''}" placeholder="—" style="width:72px; padding:6px 8px; min-height:38px; font-weight:700;" onfocus="updateRefreshPausedBadge()" oninput="updateRefreshPausedBadge()" onblur="updateRefreshPausedBadge()" onkeydown="if(event.key==='Enter'){event.preventDefault(); savePaperTicket(${w.CLIENT_NUMBER}, 'ticket-waiting-${w.CLIENT_NUMBER}', this.nextElementSibling);}">
             <button type="button" class="btn btn-outline" style="min-height:38px; padding:4px 10px; font-size:13px;" onclick="savePaperTicket(${w.CLIENT_NUMBER}, 'ticket-waiting-${w.CLIENT_NUMBER}', this)">Save</button>
           </div>
         </td>
@@ -179,7 +210,7 @@ function renderQueuePanels() {
       <tr>
         <td>
           <div style="display:flex; gap:6px; align-items:center;">
-            <input type="number" min="1" step="1" id="ticket-serving-${s.CLIENT_NUMBER}" value="${s.PAPER_TICKET ?? ''}" placeholder="—" style="width:72px; padding:6px 8px; min-height:38px; font-weight:700;" onkeydown="if(event.key==='Enter'){event.preventDefault(); savePaperTicket(${s.CLIENT_NUMBER}, 'ticket-serving-${s.CLIENT_NUMBER}', this.nextElementSibling);}">
+            <input type="number" min="1" step="1" class="ticket-input" data-original="${s.PAPER_TICKET ?? ''}" id="ticket-serving-${s.CLIENT_NUMBER}" value="${s.PAPER_TICKET ?? ''}" placeholder="—" style="width:72px; padding:6px 8px; min-height:38px; font-weight:700;" onfocus="updateRefreshPausedBadge()" oninput="updateRefreshPausedBadge()" onblur="updateRefreshPausedBadge()" onkeydown="if(event.key==='Enter'){event.preventDefault(); savePaperTicket(${s.CLIENT_NUMBER}, 'ticket-serving-${s.CLIENT_NUMBER}', this.nextElementSibling);}">
             <button type="button" class="btn btn-outline" style="min-height:38px; padding:4px 10px; font-size:13px;" onclick="savePaperTicket(${s.CLIENT_NUMBER}, 'ticket-serving-${s.CLIENT_NUMBER}', this)">Save</button>
           </div>
         </td>
@@ -188,6 +219,7 @@ function renderQueuePanels() {
       </tr>
     `).join('');
   }
+  updateRefreshPausedBadge();
 }
 
 function renderCheckinClients(list) {
@@ -374,6 +406,6 @@ async function authorizeScreen(e) {
 }
 
 initCheckin();
-setInterval(refreshQueue, 10000);
+setInterval(() => refreshQueue(false), 10000);
 </script>
 </main></body></html>
