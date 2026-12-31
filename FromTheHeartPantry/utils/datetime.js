@@ -25,6 +25,17 @@ const timeFormatter = new Intl.DateTimeFormat('en-US', {
   timeZoneName: 'short'
 });
 
+const fileTimestampFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: EASTERN_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false
+});
+
 function getEasternDateParts(date = new Date()) {
   const parts = datePartsFormatter.formatToParts(date);
   const year = Number(parts.find(p => p.type === 'year')?.value);
@@ -36,6 +47,13 @@ function getEasternDateParts(date = new Date()) {
 function getEasternDateString(date = new Date()) {
   const { year, month, day } = getEasternDateParts(date);
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function getEasternTimestampForFilename(date = new Date()) {
+  const parts = fileTimestampFormatter.formatToParts(date);
+  const pick = type => parts.find(p => p.type === type)?.value || '00';
+  const hour = pick('hour') === '24' ? '00' : pick('hour');
+  return `${pick('year')}-${pick('month')}-${pick('day')}_${hour}-${pick('minute')}-${pick('second')}`;
 }
 
 function formatEasternDateTime(date = new Date()) {
@@ -50,6 +68,7 @@ module.exports = {
   EASTERN_TIMEZONE,
   getEasternDateParts,
   getEasternDateString,
+  getEasternTimestampForFilename,
   formatEasternDateTime,
   formatEasternTime
 };

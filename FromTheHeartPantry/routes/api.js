@@ -8,7 +8,7 @@ const config = require('../config/environments');
 const idcsService = require('../services/idcs');
 const queueService = require('../services/queue');
 const { requireAuth, requireGroup } = require('../middleware/auth');
-const { getEasternDateParts, getEasternDateString, formatEasternDateTime } = require('../utils/datetime');
+const { getEasternDateParts, getEasternDateString, getEasternTimestampForFilename, formatEasternDateTime } = require('../utils/datetime');
 
 function getAuditUser(req) {
   return req.session?.user?.username || req.session?.user?.displayName || null;
@@ -153,6 +153,7 @@ const TABLES = [
 router.get('/db/export/:format', requireAuth, requireGroup('Database_Administrator'), async (req, res) => {
   const { format } = req.params;
   const schema = config.current.dbUser;
+  const timestamp = getEasternTimestampForFilename();
 
   if (format === 'xlsx') {
     const workbook = new ExcelJS.Workbook();
@@ -165,7 +166,7 @@ router.get('/db/export/:format', requireAuth, requireGroup('Database_Administrat
       }
     }
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${schema}_backup.xlsx"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${schema}_backup_${timestamp}.xlsx"`);
     await workbook.xlsx.write(res);
     return res.end();
   }
@@ -185,7 +186,7 @@ router.get('/db/export/:format', requireAuth, requireGroup('Database_Administrat
       combinedCsv += '\n';
     }
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="${schema}_all_tables.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${schema}_all_tables_${timestamp}.csv"`);
     return res.send(combinedCsv);
   }
 
@@ -193,7 +194,7 @@ router.get('/db/export/:format', requireAuth, requireGroup('Database_Administrat
     if (!/^[A-Z0-9_]+$/i.test(String(schema || ''))) {
       return res.status(500).json({ error: 'Invalid database schema configuration.' });
     }
-    const dumpFileName = `${schema}_${Date.now()}.dmp`;
+    const dumpFileName = `${schema}_${timestamp}.dmp`;
     const dirName = process.env.OCI_DUMP_DIRECTORY || 'DATA_PUMP_DIR';
     const conn = await db.getConnection();
     try {
