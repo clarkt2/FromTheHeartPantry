@@ -16,7 +16,6 @@
         <th onclick="sortTable('reportTable', 2)">Client Name</th>
         <th onclick="sortTable('reportTable', 3, true)">Item Code</th>
         <th onclick="sortTable('reportTable', 4)">Item</th>
-        <th onclick="sortTable('reportTable', 5, true)">Shelf</th>
       </tr>
     </thead>
     <tbody>
@@ -27,7 +26,6 @@
           <td><%= r.CLIENT_NAME %></td>
           <td><%= r.ITEM_CODE %></td>
           <td><%= r.ITEM %></td>
-          <td><%= r.SHELF %></td>
         </tr>
       <% }) %>
     </tbody>

@@ -265,7 +265,6 @@ async function loadChecklist() {
         <td><input type="checkbox" class="tablet-check" ${i.CHECKED ? 'checked' : ''} onclick="event.stopPropagation(); toggleItem(${i.ITEM_CODE}, this.checked)"></td>
         <td>${i.SEQUENCE}</td>
         <td><strong>${escapeHtml(i.ITEM)}</strong></td>
-        <td>Shelf ${i.SHELF} (${i.SHELF % 2 === 1 ? 'Left' : 'Right'})</td>
       </tr>
     `).join('');
 
@@ -279,7 +278,6 @@ async function loadChecklist() {
                 <th>Distributed</th>
                 <th onclick="sortTable('${tableId}', 1, true)">Sequence</th>
                 <th onclick="sortTable('${tableId}', 2)">Item</th>
-                <th onclick="sortTable('${tableId}', 3, true)">Shelf</th>
               </tr>
             </thead>
             <tbody>${rowsHtml}</tbody>
