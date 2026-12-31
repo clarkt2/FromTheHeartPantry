@@ -911,7 +911,8 @@ router.get('/items', requireAuth, requireGroup('Items'), async (req, res) => {
 
 router.post('/items', requireAuth, requireGroup('Items'), async (req, res) => {
   try {
-    const { item_code, item, sequence, shelf, available, item_category_code } = req.body;
+    const { item_code, item, sequence, available, item_category_code } = req.body;
+    const seq = Number(sequence || 0);
     const auditUser = getAuditUser(req);
     let code = item_code;
     if (!code) {
@@ -930,8 +931,8 @@ router.post('/items', requireAuth, requireGroup('Items'), async (req, res) => {
     `, {
       item_code: Number(code),
       item,
-      sequence: Number(sequence || 0),
-      shelf: Number(shelf || 0),
+      sequence: seq,
+      shelf: seq,
       available: available ? '1' : '0',
       item_category_code: item_category_code ? Number(item_category_code) : 10,
       created_by: auditUser,
@@ -950,7 +951,7 @@ router.put('/items/:code', requireAuth, requireGroup('Items'), async (req, res) 
       UPDATE items
       SET item = :item,
           sequence = :sequence,
-          shelf = :shelf,
+          shelf = NVL(:shelf, shelf),
           available = :available,
           item_category_code = NVL(:item_category_code, item_category_code),
           modified_by = :modified_by,
@@ -960,7 +961,7 @@ router.put('/items/:code', requireAuth, requireGroup('Items'), async (req, res) 
       code: Number(req.params.code),
       item,
       sequence: Number(sequence),
-      shelf: Number(shelf),
+      shelf: shelf !== undefined && shelf !== null && shelf !== '' ? Number(shelf) : null,
       available: available ? '1' : '0',
       item_category_code: item_category_code ? Number(item_category_code) : null,
       modified_by: getAuditUser(req)
@@ -984,8 +985,7 @@ router.get('/reports/export/:format', requireAuth, requireGroup('Reports'), asyn
       d.client_number,
       c.first_name || ' ' || c.last_name AS client_name,
       d.item_code,
-      i.item,
-      i.shelf
+      i.item
     FROM distributions d
     JOIN clients c ON d.client_number = c.client_number
     JOIN items i ON d.item_code = i.item_code
@@ -1001,8 +1001,7 @@ router.get('/reports/export/:format', requireAuth, requireGroup('Reports'), asyn
       { header: 'Client #', key: 'CLIENT_NUMBER', width: 12 },
       { header: 'Client Name', key: 'CLIENT_NAME', width: 28 },
       { header: 'Item Code', key: 'ITEM_CODE', width: 12 },
-      { header: 'Item', key: 'ITEM', width: 30 },
-      { header: 'Shelf', key: 'SHELF', width: 10 }
+      { header: 'Item', key: 'ITEM', width: 30 }
     ];
     sheet.addRows(result.rows);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -1022,13 +1021,13 @@ router.get('/reports/export/:format', requireAuth, requireGroup('Reports'), asyn
     doc.moveDown(1.5);
 
     doc.fontSize(10).font('Helvetica-Bold');
-    doc.text('Date             Client #   Client Name                    Item                          Shelf');
+    doc.text('Date             Client #   Client Name                    Item');
     doc.moveTo(40, doc.y).lineTo(550, doc.y).stroke();
     doc.moveDown(0.5);
 
     doc.font('Helvetica').fontSize(9);
     for (const r of result.rows) {
-      const line = `${String(r.DIST_DATE).padEnd(16)} ${String(r.CLIENT_NUMBER).padEnd(10)} ${String(r.CLIENT_NAME).slice(0, 28).padEnd(30)} ${String(r.ITEM).slice(0, 28).padEnd(30)} ${r.SHELF}`;
+      const line = `${String(r.DIST_DATE).padEnd(16)} ${String(r.CLIENT_NUMBER).padEnd(10)} ${String(r.CLIENT_NAME).slice(0, 28).padEnd(30)} ${String(r.ITEM).slice(0, 28)}`;
       doc.text(line);
     }
 

@@ -9,7 +9,6 @@
     <div><label for="newItemName">Item Name</label><input type="text" id="newItemName" required></div>
     <div><label for="newItemCategory">Category</label><select id="newItemCategory" required></select></div>
     <div><label for="newItemSeq">Sequence</label><input type="number" id="newItemSeq" required></div>
-    <div><label for="newItemShelf">Shelf (Odd=Left, Even=Right)</label><input type="number" id="newItemShelf" required></div>
     <div style="display:flex; align-items:flex-end;">
       <button type="submit" class="btn btn-primary" style="width:100%;">+ Add Item</button>
     </div>
@@ -24,8 +23,7 @@
         <th onclick="sortTable('itemsTable', 1)">Item</th>
         <th onclick="sortTable('itemsTable', 2)">Category</th>
         <th onclick="sortTable('itemsTable', 3, true)">Sequence</th>
-        <th onclick="sortTable('itemsTable', 4, true)">Shelf</th>
-        <th onclick="sortTable('itemsTable', 5, true)">Available</th>
+        <th onclick="sortTable('itemsTable', 4, true)">Available</th>
         <th>Actions</th>
       </tr>
     </thead>
@@ -71,7 +69,6 @@ async function loadItems() {
       <td><input type="text" value="${escapeHtml(i.ITEM)}" class="ed-name" style="min-width:180px;"></td>
       <td><select class="ed-category" style="min-width:150px;">${buildCategoryOptions(i.ITEM_CATEGORY_CODE)}</select></td>
       <td><input type="number" value="${i.SEQUENCE}" class="ed-seq" style="width:110px;"></td>
-      <td><input type="number" value="${i.SHELF}" class="ed-shelf" style="width:110px;"></td>
       <td><input type="checkbox" class="tablet-check ed-avail" ${i.AVAILABLE === '1' ? 'checked' : ''}></td>
       <td style="display:flex; gap:8px;">
         <button class="btn btn-success" onclick="saveItem(${i.ITEM_CODE})">Save</button>
@@ -90,7 +87,6 @@ async function addItem(e) {
       item: document.getElementById('newItemName').value,
       item_category_code: document.getElementById('newItemCategory').value,
       sequence: document.getElementById('newItemSeq').value,
-      shelf: document.getElementById('newItemShelf').value,
       available: true
     })
   });
@@ -112,7 +108,6 @@ async function saveItem(code) {
       item: row.querySelector('.ed-name').value,
       item_category_code: row.querySelector('.ed-category').value,
       sequence: row.querySelector('.ed-seq').value,
-      shelf: row.querySelector('.ed-shelf').value,
       available: row.querySelector('.ed-avail').checked
     })
   });

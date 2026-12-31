@@ -69,8 +69,7 @@ router.get('/reports', requireAuth, requireGroup('Reports'), async (req, res) =>
       d.client_number,
       c.first_name || ' ' || c.last_name AS client_name,
       d.item_code,
-      i.item,
-      i.shelf
+      i.item
     FROM distributions d
     JOIN clients c ON d.client_number = c.client_number
     JOIN items i ON d.item_code = i.item_code
