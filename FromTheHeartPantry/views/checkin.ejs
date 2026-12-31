@@ -31,7 +31,7 @@
       <table id="waitingTable">
         <thead>
           <tr>
-            <th>#</th>
+            <th>Ticket</th>
             <th>Client #</th>
             <th>Name</th>
             <th>Action</th>
@@ -50,7 +50,7 @@
       <table id="servingTable">
         <thead>
           <tr>
-            <th>#</th>
+            <th>Ticket</th>
             <th>Client #</th>
             <th>Name</th>
           </tr>
@@ -112,9 +112,9 @@ function showPairingMsg(text, isError = false) {
 
 function getClientQueueInfo(clientNumber) {
   const w = (queueState.waiting || []).find(item => Number(item.CLIENT_NUMBER) === Number(clientNumber));
-  if (w) return { status: 'WAITING', queueNumber: w.QUEUE_NUMBER };
+  if (w) return { status: 'WAITING', paperTicket: w.PAPER_TICKET ?? null };
   const s = (queueState.nowServing || []).find(item => Number(item.CLIENT_NUMBER) === Number(clientNumber));
-  if (s) return { status: 'SERVING', queueNumber: s.QUEUE_NUMBER };
+  if (s) return { status: 'SERVING', paperTicket: s.PAPER_TICKET ?? null };
   return null;
 }
 
@@ -156,7 +156,12 @@ function renderQueuePanels() {
   } else {
     wBody.innerHTML = waiting.map(w => `
       <tr>
-        <td><strong>#${w.QUEUE_NUMBER}</strong></td>
+        <td>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <input type="number" min="1" step="1" id="ticket-waiting-${w.CLIENT_NUMBER}" value="${w.PAPER_TICKET ?? ''}" placeholder="—" style="width:72px; padding:6px 8px; min-height:38px; font-weight:700;" onkeydown="if(event.key==='Enter'){event.preventDefault(); savePaperTicket(${w.CLIENT_NUMBER}, 'ticket-waiting-${w.CLIENT_NUMBER}', this.nextElementSibling);}">
+            <button type="button" class="btn btn-outline" style="min-height:38px; padding:4px 10px; font-size:13px;" onclick="savePaperTicket(${w.CLIENT_NUMBER}, 'ticket-waiting-${w.CLIENT_NUMBER}', this)">Save</button>
+          </div>
+        </td>
         <td>${w.CLIENT_NUMBER}</td>
         <td>${escapeHtml(w.CLIENT_NAME)}</td>
         <td>
@@ -172,7 +177,12 @@ function renderQueuePanels() {
   } else {
     sBody.innerHTML = serving.map(s => `
       <tr>
-        <td><strong>#${s.QUEUE_NUMBER}</strong></td>
+        <td>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <input type="number" min="1" step="1" id="ticket-serving-${s.CLIENT_NUMBER}" value="${s.PAPER_TICKET ?? ''}" placeholder="—" style="width:72px; padding:6px 8px; min-height:38px; font-weight:700;" onkeydown="if(event.key==='Enter'){event.preventDefault(); savePaperTicket(${s.CLIENT_NUMBER}, 'ticket-serving-${s.CLIENT_NUMBER}', this.nextElementSibling);}">
+            <button type="button" class="btn btn-outline" style="min-height:38px; padding:4px 10px; font-size:13px;" onclick="savePaperTicket(${s.CLIENT_NUMBER}, 'ticket-serving-${s.CLIENT_NUMBER}', this)">Save</button>
+          </div>
+        </td>
         <td>${s.CLIENT_NUMBER}</td>
         <td>${escapeHtml(s.CLIENT_NAME)}</td>
       </tr>
@@ -187,10 +197,12 @@ function renderCheckinClients(list) {
     let badge = '<span style="color:#94a3b8; font-size:15px;">Not Checked In</span>';
     let actionBtn = `<button type="button" class="btn btn-success" style="min-height:42px; padding:6px 14px; font-size:15px;" onclick="checkInClient(${c.CLIENT_NUMBER}, this)">Check In</button>`;
     if (qInfo?.status === 'WAITING') {
-      badge = `<span style="display:inline-block; background:#dbeafe; color:#1e40af; padding:4px 10px; border-radius:999px; font-size:14px; font-weight:600;">Waiting (#${qInfo.queueNumber})</span>`;
+      const ticketLabel = qInfo.paperTicket !== null ? `Ticket #${qInfo.paperTicket}` : 'No Ticket';
+      badge = `<span style="display:inline-block; background:#dbeafe; color:#1e40af; padding:4px 10px; border-radius:999px; font-size:14px; font-weight:600;">Waiting (${ticketLabel})</span>`;
       actionBtn = `<button type="button" class="btn btn-danger" style="min-height:42px; padding:6px 14px; font-size:15px;" onclick="removeWaiting(${c.CLIENT_NUMBER}, this)">Remove</button>`;
     } else if (qInfo?.status === 'SERVING') {
-      badge = `<span style="display:inline-block; background:#dcfce7; color:#166534; padding:4px 10px; border-radius:999px; font-size:14px; font-weight:600;">Now Serving (#${qInfo.queueNumber})</span>`;
+      const ticketLabel = qInfo.paperTicket !== null ? `Ticket #${qInfo.paperTicket}` : 'No Ticket';
+      badge = `<span style="display:inline-block; background:#dcfce7; color:#166534; padding:4px 10px; border-radius:999px; font-size:14px; font-weight:600;">Now Serving (${ticketLabel})</span>`;
       actionBtn = `<button type="button" class="btn btn-outline" style="min-height:42px; padding:6px 14px; font-size:15px;" disabled>Serving</button>`;
     }
     return `
@@ -244,13 +256,58 @@ async function checkInClient(clientNumber, btn) {
       return;
     }
 
-    showMsg(`Checked in #${clientNumber}${fullName ? ' - ' + fullName : ''} as #${data.queue_number} in line.`);
+    showMsg(`Checked in #${clientNumber}${fullName ? ' - ' + fullName : ''} with Paper Ticket #${data.paper_ticket}.`);
     queueState = data.state || queueState;
     renderQueuePanels();
     filterCheckinClients();
   } catch (err) {
     console.error(err);
     showMsg('Network error checking in client.', true);
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function savePaperTicket(clientNumber, inputId, btn) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const rawVal = input.value.trim();
+  const date = document.getElementById('checkinDate').value;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(`/api/checkin/${encodeURIComponent(clientNumber)}/ticket`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        paper_ticket: rawVal === '' ? null : rawVal,
+        queue_date: date
+      })
+    });
+    if (res.status === 401) {
+      showMsg('Your session has expired. Redirecting to sign in...', true);
+      setTimeout(() => { window.location.href = '/logon'; }, 1200);
+      return;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showMsg(data.error || 'Failed to update paper ticket.', true);
+      if (btn) btn.disabled = false;
+      return;
+    }
+    let msg = data.paper_ticket !== null
+      ? `Updated client #${clientNumber} to Paper Ticket #${data.paper_ticket}.`
+      : `Cleared paper ticket for client #${clientNumber} (moved to end of queue).`;
+    if (Array.isArray(data.cleared) && data.cleared.length > 0) {
+      const movedFrom = data.cleared.map(c => `#${c.client_number}`).join(', ');
+      msg += ` Duplicate ticket cleared from client ${movedFrom}.`;
+    }
+    showMsg(msg);
+    queueState = data.state || queueState;
+    renderQueuePanels();
+    filterCheckinClients();
+  } catch (err) {
+    console.error(err);
+    showMsg('Network error updating paper ticket.', true);
     if (btn) btn.disabled = false;
   }
 }

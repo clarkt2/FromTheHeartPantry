@@ -268,7 +268,7 @@
         } else {
           waitingEl.innerHTML = waiting.map((w, idx) => `
             <div class="queue-item ${idx === 0 ? 'next-up' : ''}">
-              <div class="num-pill">#${w.QUEUE_NUMBER}</div>
+              <div class="num-pill">${w.PAPER_TICKET !== null && w.PAPER_TICKET !== undefined ? '#' + w.PAPER_TICKET : '—'}</div>
               <div class="client-meta">
                 <div>${escapeHtml(w.CLIENT_NAME || 'Client #' + w.CLIENT_NUMBER)}</div>
                 <div class="client-sub">Client #${w.CLIENT_NUMBER}</div>
@@ -284,7 +284,7 @@
         } else {
           servingEl.innerHTML = serving.map(s => `
             <div class="queue-item serving-item">
-              <div class="num-pill">#${s.QUEUE_NUMBER}</div>
+              <div class="num-pill">${s.PAPER_TICKET !== null && s.PAPER_TICKET !== undefined ? '#' + s.PAPER_TICKET : '—'}</div>
               <div class="client-meta">
                 <div>${escapeHtml(s.CLIENT_NAME || 'Client #' + s.CLIENT_NUMBER)}</div>
                 <div class="client-sub">Client #${s.CLIENT_NUMBER}</div>
