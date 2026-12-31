@@ -63,17 +63,20 @@ async function loadCategories() {
     return;
   }
 
-  document.getElementById('itemCategoriesBody').innerHTML = categories.map(c => `
-    <tr id="cat-row-${c.ITEM_CATEGORY_CODE}">
+  const body = document.getElementById('itemCategoriesBody');
+  body.innerHTML = categories.map(c => `
+    <tr id="cat-row-${c.ITEM_CATEGORY_CODE}" data-dirty-scope="cat-row-${c.ITEM_CATEGORY_CODE}">
       <td>${c.ITEM_CATEGORY_CODE}</td>
       <td><input type="text" value="${escapeHtml(c.ITEM_CATEGORY)}" maxlength="80" class="ed-name" required></td>
       <td><input type="number" value="${c.SEQUENCE}" class="ed-seq" style="width:110px;" required></td>
       <td style="display:flex; gap:8px;">
         <button type="button" class="btn btn-success" onclick="saveCategory(${c.ITEM_CATEGORY_CODE})">Save</button>
+        <button type="button" class="btn btn-outline btn-discard-scope" style="display:none;" onclick="discardScope(this.closest('[data-dirty-scope]'))">Discard</button>
         <button type="button" class="btn btn-danger" onclick="deleteCategory(${c.ITEM_CATEGORY_CODE})">Delete</button>
       </td>
     </tr>
   `).join('');
+  captureScopeOriginals(body);
 }
 
 async function addCategory(e) {
@@ -129,6 +132,10 @@ async function deleteCategory(code) {
   showMessage('Item category deleted.');
   await loadCategories();
 }
+
+installDirtyGuard({
+  onBlocked: () => showMessage('Please click Save or Discard before moving to another field or record.', true)
+});
 
 loadCategories();
 </script>

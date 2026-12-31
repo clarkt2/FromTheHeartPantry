@@ -4,6 +4,8 @@
   <a href="/item-categories" class="btn btn-outline">Manage Categories</a>
 </div>
 
+<div id="itemsMessage" style="display:none; padding:12px 16px; border-radius:10px; margin-bottom:14px; font-weight:500;"></div>
+
 <form onsubmit="addItem(event)" style="background:#fff; padding:18px; border-radius:12px; border:1px solid #cbd5e1; margin-bottom:20px;">
   <div class="form-grid">
     <div><label for="newItemName">Item Name</label><input type="text" id="newItemName" required></div>
@@ -43,6 +45,14 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function showItemsMessage(text, isError = false) {
+  const el = document.getElementById('itemsMessage');
+  el.textContent = text;
+  el.style.display = 'block';
+  el.style.background = isError ? '#fee2e2' : '#dcfce7';
+  el.style.color = isError ? '#991b1b' : '#166534';
+}
+
 function buildCategoryOptions(selectedCode) {
   return itemCategories.map(c => {
     const selected = Number(c.ITEM_CATEGORY_CODE) === Number(selectedCode) ? 'selected' : '';
@@ -62,18 +72,21 @@ async function loadItems() {
   const prevCat = newCatSelect.value;
   newCatSelect.innerHTML = buildCategoryOptions(prevCat || itemCategories[0]?.ITEM_CATEGORY_CODE);
 
-  document.getElementById('itemsBody').innerHTML = items.map(i => `
-    <tr id="item-row-${i.ITEM_CODE}">
+  const body = document.getElementById('itemsBody');
+  body.innerHTML = items.map(i => `
+    <tr id="item-row-${i.ITEM_CODE}" data-dirty-scope="item-row-${i.ITEM_CODE}">
       <td><input type="text" value="${escapeHtml(i.ITEM)}" class="ed-name" style="min-width:180px;"></td>
       <td><select class="ed-category" style="min-width:150px;">${buildCategoryOptions(i.ITEM_CATEGORY_CODE)}</select></td>
       <td><input type="number" value="${i.SEQUENCE}" class="ed-seq" style="width:110px;"></td>
       <td><input type="checkbox" class="tablet-check ed-avail" ${i.AVAILABLE === '1' ? 'checked' : ''}></td>
       <td style="display:flex; gap:8px;">
-        <button class="btn btn-success" onclick="saveItem(${i.ITEM_CODE})">Save</button>
-        <button class="btn btn-danger" onclick="deleteItem(${i.ITEM_CODE})">Delete</button>
+        <button type="button" class="btn btn-success" onclick="saveItem(${i.ITEM_CODE})">Save</button>
+        <button type="button" class="btn btn-outline btn-discard-scope" style="display:none;" onclick="discardScope(this.closest('[data-dirty-scope]'))">Discard</button>
+        <button type="button" class="btn btn-danger" onclick="deleteItem(${i.ITEM_CODE})">Delete</button>
       </td>
     </tr>
   `).join('');
+  captureScopeOriginals(body);
 }
 
 async function addItem(e) {
@@ -111,10 +124,11 @@ async function saveItem(code) {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    alert(err.error || 'Failed to update item.');
+    showItemsMessage(err.error || 'Failed to update item.', true);
     return;
   }
-  alert('Item updated.');
+  captureScopeOriginals(document.getElementById('itemsBody'));
+  showItemsMessage('Item updated.');
 }
 
 async function deleteItem(code) {
@@ -122,11 +136,16 @@ async function deleteItem(code) {
   const res = await fetch(`/api/items/${code}`, { method: 'DELETE' });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    alert(err.error || 'Failed to delete item.');
+    showItemsMessage(err.error || 'Failed to delete item.', true);
     return;
   }
   loadItems();
 }
+
+installDirtyGuard({
+  onBlocked: () => showItemsMessage('Please click Save or Discard before moving to another field or record.', true)
+});
+
 loadItems();
 </script>
 </main></body></html>

@@ -188,9 +188,10 @@ function renderQueuePanels() {
     wBody.innerHTML = waiting.map(w => `
       <tr>
         <td>
-          <div style="display:flex; gap:6px; align-items:center;">
+          <div data-dirty-scope="ticket-waiting-${w.CLIENT_NUMBER}" style="display:flex; gap:6px; align-items:center; padding:2px 4px; border-radius:8px;">
             <input type="number" min="1" step="1" class="ticket-input" data-original="${w.PAPER_TICKET ?? ''}" id="ticket-waiting-${w.CLIENT_NUMBER}" value="${w.PAPER_TICKET ?? ''}" placeholder="—" style="width:72px; padding:6px 8px; min-height:38px; font-weight:700;" onfocus="updateRefreshPausedBadge()" oninput="updateRefreshPausedBadge()" onblur="updateRefreshPausedBadge()" onkeydown="if(event.key==='Enter'){event.preventDefault(); savePaperTicket(${w.CLIENT_NUMBER}, 'ticket-waiting-${w.CLIENT_NUMBER}', this.nextElementSibling);}">
             <button type="button" class="btn btn-outline" style="min-height:38px; padding:4px 10px; font-size:13px;" onclick="savePaperTicket(${w.CLIENT_NUMBER}, 'ticket-waiting-${w.CLIENT_NUMBER}', this)">Save</button>
+            <button type="button" class="btn btn-outline btn-discard-scope" style="display:none; min-height:38px; padding:4px 8px; font-size:13px;" onclick="discardScope(this.closest('[data-dirty-scope]')); updateRefreshPausedBadge();">Discard</button>
           </div>
         </td>
         <td>${w.CLIENT_NUMBER}</td>
@@ -209,9 +210,10 @@ function renderQueuePanels() {
     sBody.innerHTML = serving.map(s => `
       <tr>
         <td>
-          <div style="display:flex; gap:6px; align-items:center;">
+          <div data-dirty-scope="ticket-serving-${s.CLIENT_NUMBER}" style="display:flex; gap:6px; align-items:center; padding:2px 4px; border-radius:8px;">
             <input type="number" min="1" step="1" class="ticket-input" data-original="${s.PAPER_TICKET ?? ''}" id="ticket-serving-${s.CLIENT_NUMBER}" value="${s.PAPER_TICKET ?? ''}" placeholder="—" style="width:72px; padding:6px 8px; min-height:38px; font-weight:700;" onfocus="updateRefreshPausedBadge()" oninput="updateRefreshPausedBadge()" onblur="updateRefreshPausedBadge()" onkeydown="if(event.key==='Enter'){event.preventDefault(); savePaperTicket(${s.CLIENT_NUMBER}, 'ticket-serving-${s.CLIENT_NUMBER}', this.nextElementSibling);}">
             <button type="button" class="btn btn-outline" style="min-height:38px; padding:4px 10px; font-size:13px;" onclick="savePaperTicket(${s.CLIENT_NUMBER}, 'ticket-serving-${s.CLIENT_NUMBER}', this)">Save</button>
+            <button type="button" class="btn btn-outline btn-discard-scope" style="display:none; min-height:38px; padding:4px 8px; font-size:13px;" onclick="discardScope(this.closest('[data-dirty-scope]')); updateRefreshPausedBadge();">Discard</button>
           </div>
         </td>
         <td>${s.CLIENT_NUMBER}</td>
@@ -219,6 +221,8 @@ function renderQueuePanels() {
       </tr>
     `).join('');
   }
+  captureScopeOriginals(wBody);
+  captureScopeOriginals(sBody);
   updateRefreshPausedBadge();
 }
 
@@ -404,6 +408,11 @@ async function authorizeScreen(e) {
     showPairingMsg('Network error authorizing status screen.', true);
   }
 }
+
+installDirtyGuard({
+  onBlocked: () => showMsg('Please click Save or Discard before moving to another field or record.', true),
+  onStateChange: () => updateRefreshPausedBadge()
+});
 
 initCheckin();
 setInterval(() => refreshQueue(false), 10000);

@@ -53,3 +53,150 @@ function formatPhoneNumber(value) {
 function applyPhoneMask(input) {
   input.value = formatPhoneNumber(input.value);
 }
+
+// --- Dirty-record edit guard (blocks leaving an unsaved record until Save or Discard) ---
+
+function getFieldValue(el) {
+  if (el.type === 'checkbox') return el.checked ? '1' : '0';
+  return String(el.value ?? '').trim();
+}
+
+function captureScopeOriginals(root = document) {
+  const scopes = root.querySelectorAll('[data-dirty-scope]');
+  scopes.forEach(scope => {
+    scope.querySelectorAll('input, select, textarea').forEach(el => {
+      el.dataset.original = getFieldValue(el);
+    });
+    updateScopeDirtyUI(scope);
+  });
+}
+
+function isScopeDirty(scope) {
+  if (!scope) return false;
+  const fields = scope.querySelectorAll('input, select, textarea');
+  for (const el of fields) {
+    if (el.dataset.original === undefined) continue;
+    if (getFieldValue(el) !== el.dataset.original) return true;
+  }
+  return false;
+}
+
+function updateScopeDirtyUI(scope) {
+  if (!scope) return;
+  const dirty = isScopeDirty(scope);
+  scope.dataset.dirty = dirty ? 'true' : 'false';
+  scope.style.background = dirty ? '#fef3c7' : '';
+  const discardBtn = scope.querySelector('.btn-discard-scope');
+  if (discardBtn) {
+    discardBtn.style.display = dirty ? 'inline-flex' : 'none';
+  }
+}
+
+function discardScope(scope) {
+  if (!scope) return;
+  scope.querySelectorAll('input, select, textarea').forEach(el => {
+    if (el.dataset.original === undefined) return;
+    if (el.type === 'checkbox') {
+      el.checked = el.dataset.original === '1';
+    } else {
+      el.value = el.dataset.original;
+    }
+  });
+  updateScopeDirtyUI(scope);
+}
+
+function findDirtyScope(root = document) {
+  return root.querySelector('[data-dirty-scope][data-dirty="true"]');
+}
+
+function installDirtyGuard(options = {}) {
+  const onBlocked = options.onBlocked || (() => {});
+  const onStateChange = options.onStateChange || (() => {});
+  let lastWarningAt = 0;
+
+  function notifyBlocked(dirtyScope) {
+    const now = Date.now();
+    if (now - lastWarningAt > 300) {
+      lastWarningAt = now;
+      onBlocked(dirtyScope);
+    }
+  }
+
+  document.addEventListener('input', (e) => {
+    const scope = e.target.closest?.('[data-dirty-scope]');
+    if (scope) {
+      updateScopeDirtyUI(scope);
+      onStateChange(findDirtyScope());
+    }
+  }, true);
+
+  document.addEventListener('change', (e) => {
+    const scope = e.target.closest?.('[data-dirty-scope]');
+    if (scope) {
+      updateScopeDirtyUI(scope);
+      onStateChange(findDirtyScope());
+    }
+  }, true);
+
+  document.addEventListener('focusin', (e) => {
+    const dirtyScope = findDirtyScope();
+    if (!dirtyScope) return;
+    if (dirtyScope.contains(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    notifyBlocked(dirtyScope);
+    const firstField = dirtyScope.querySelector('input:not([type="hidden"]), select, textarea');
+    if (firstField) {
+      setTimeout(() => firstField.focus(), 0);
+    }
+  }, true);
+
+  document.addEventListener('mousedown', (e) => {
+    const dirtyScope = findDirtyScope();
+    if (!dirtyScope) return;
+    if (dirtyScope.contains(e.target)) return;
+    const interactive = e.target.closest?.('a, button, input, select, textarea, tr.tappable-row, th[onclick]');
+    if (!interactive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    notifyBlocked(dirtyScope);
+    const firstField = dirtyScope.querySelector('input:not([type="hidden"]), select, textarea');
+    if (firstField) firstField.focus();
+  }, true);
+
+  document.addEventListener('click', (e) => {
+    const dirtyScope = findDirtyScope();
+    if (!dirtyScope) return;
+    if (dirtyScope.contains(e.target)) return;
+    const interactive = e.target.closest?.('a, button, input, select, textarea, tr.tappable-row, th[onclick]');
+    if (!interactive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    notifyBlocked(dirtyScope);
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    const dirtyScope = findDirtyScope();
+    if (!dirtyScope) return;
+    if (e.key === 'Escape' && dirtyScope.contains(e.target)) {
+      e.preventDefault();
+      discardScope(dirtyScope);
+      onStateChange(findDirtyScope());
+      return;
+    }
+    if (e.key === 'Tab' && dirtyScope.contains(e.target)) {
+      const focusables = Array.from(dirtyScope.querySelectorAll('input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])'))
+        .filter(el => el.offsetParent !== null);
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && e.target === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && e.target === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }, true);
+}
